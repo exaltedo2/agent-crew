@@ -7,7 +7,7 @@
     plus files outside the project matching the optional USER.md `lead_writable` globs (never inside a git
     repository, settings*.json, hooks, agents), but NEVER PROJECT.md itself, .claude/settings*.json or hook scripts, even if a glob
     lists them: those changes go through the coder.
-  - thinker, architect, reviewer (and ui-reviewer, security-reviewer, perf-profiler, plus
+  - thinker, architect, optimizer, reviewer (and ui-reviewer, security-reviewer, perf-profiler, plus
     PROJECT.md `report_only_agents`): only .claude/team/reports/**.
   - every other agent, and sessions without an agent identity: allowed.
   - No project .claude/team folder above the working directory: allowed (no-op). The user-wide

@@ -206,6 +206,8 @@ if [ "$UPDATE" = 1 ]; then
     grep -q -F "|$key|" "$PLAN" && continue
     f="$CLAUDE_HOME/$key"
     if [ ! -f "$f" ]; then rec_del "$key"; continue; fi
+    # An agent that moved from the default team to the catalog stays (untracked): projects may still use it.
+    case "$key" in agents/*.md) if [ -f "$SRC/catalog/${key#agents/}" ]; then rec_del "$key"; echo "  moved to the catalog, kept as your own file: $key (copy catalog/${key#agents/} into a project's .claude/agents/ with crew-hire, then delete this copy when no project needs it)"; continue; fi ;; esac
     if [ "$(sha "$f")" = "$hash" ]; then rm -f "$f"; rec_del "$key"; echo "  removed (no longer in agent-crew): $key"
     else echo "  no longer in agent-crew but you edited it, kept: $key"; fi
   done < "$TMP_REC"

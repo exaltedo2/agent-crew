@@ -39,6 +39,10 @@ Subagents too: run `$CREW/scripts/agent-context.ps1 -Last 30` and report agents 
 (raise that agent's window) or always finished far below it (lower it). Change project agents through
 `agent_compact_windows` in `session.json` (same rules, 100000-1000000); for a shipped agent propose a pull request.
 
+Process audit: if `optimizer` is on the roster and its newest report
+(`.claude/team/reports/*-optimizer.md`) is older than this retro period or ~5 merged features, run it now
+(routing row, usually opus/high) and use its task list in steps 3-5. Read only its summary and list.
+
 ## 2. Update the evidence
 
 - `routing.md` "Evidence": add one line per useful measurement or finding (what was tried,
@@ -57,6 +61,14 @@ holding old items: move knowledge to its cold home instead of deleting it.
 - how the project works: the project's own docs (a coder job);
 - agent-specific rules: `.claude/team/roles/<agent>.md`;
 - old evidence lines: merge several into one rule under "Learned rules", drop the rest.
+
+Shared notes (`.claude/team/shared/`, format in its `README.md`): look for the same fact in two or more of
+the agent memories (`.claude/agent-memory/*/MEMORY.md`), role addenda (`.claude/team/roles/*.md`) and your
+recent briefs, plus the optimizer's shared-note candidates. Move each such fact into one note with the
+right `for:` list and replace the copies with a one-line pointer (`see .claude/team/shared/<topic>.md`):
+role addenda yourself, agent memories through that agent or a `coder` job. A rule whose home is a
+project doc stays there; the note points to it. Keep `for: [all]` under 60 lines in total and each
+agent's notes under 150 (`check-team` warns); delete notes that are no longer true.
 
 ## 4. Team changes
 

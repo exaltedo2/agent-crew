@@ -1,12 +1,12 @@
 ---
-agent_crew_version: 0.6.0
+agent_crew_version: 0.7.0
 # Extra globs (relative to the repo root) the lead may edit itself, besides .claude/team/**.
 # Never effective for this file, .claude/settings*.json or hook scripts: those go through the coder.
 lead_writable: []
 # Globs the lead may commit and push straight to the main branch, without a pull request.
 direct_to_main: []
 # Optional: extra agents that may write only to .claude/team/reports/ (added to the built-in
-# thinker, architect, reviewer, ui-reviewer, security-reviewer, perf-profiler).
+# thinker, architect, optimizer, reviewer, ui-reviewer, security-reviewer, perf-profiler).
 report_only_agents: []
 # Optional: `team_autonomy: ask` turns the autonomous team off for this project even if the user's
 # ~/.claude/team/USER.md says `auto`. `auto` here has no effect: only the user-level file can enable it.
@@ -36,7 +36,7 @@ the user-wide `~/.claude/team/USER.md`.
 
 <!-- Things that broke before or that are easy to get wrong: processes to stop before
 tests, shared ports or files, generated files that are committed, slow steps, risky
-areas the reviewer must look at. One line each. -->
+areas a reviewer must look at. One line each. -->
 
 ## Conventions
 

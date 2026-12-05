@@ -17,13 +17,23 @@ inside: each project describes itself in `.claude/team/PROJECT.md`.
 | `thinker` | Critique and ideas. Writes only a report. | sonnet / high |
 | `architect` | Options, a recommendation, a numbered task list for the coder. | opus / high |
 | `coder` | Implements a plan, runs **all** the project's checks, branch + PR. | sonnet / medium |
-| `reviewer` | Adversarial review: tries to disprove the change. | sonnet / medium |
+| `optimizer` | Process audit every ~5 merged features and at the retro: repeating failure classes, token and time waste, at most 8 general fixes. Writes only a report. | opus / high |
 | `scout` | Facts-only search: paths and line numbers. | haiku / low |
 
 Skills: `crew-bootstrap` (set a project up), `crew-retro` (measure, prune, propose; with `auto` it applies team changes),
-`crew-hire`, `crew-retire`. More roles to hire from live in `catalog/` (`tester`,
+`crew-hire`, `crew-retire`. More roles to hire from live in `catalog/` (`reviewer`, `tester`,
 `ui-reviewer`, `security-reviewer`, `docs-writer`, `perf-profiler`). The generic rules
 and the evidence behind them are in [docs/RULES.md](docs/RULES.md).
+
+**Reviewer and optimizer.** Up to 0.6 the default team had an adversarial `reviewer`. Since 0.7 the default
+is the `optimizer` and the reviewer is in `catalog/reviewer.md`: a code project hires it back with
+`crew-hire` (`crew-bootstrap` offers it when the deliverable is code). Without a reviewer the coder's run of
+every PROJECT.md check is the gate. The optimizer runs on opus / high on purpose: it is a periodic,
+team-wide job whose fixes pay back across every later feature. It reads the reports, agent memories,
+team files, `git log` and the ledger of the period, groups failures into classes, and for each class
+that repeated names the root mechanism, a general fix in the shared tool (no per-name exceptions) and
+an automatic check; it also lists token and time waste, including facts copied between agents that
+belong in a shared note. Each run starts by measuring whether its previous report's items worked.
 
 ## Models
 
@@ -69,8 +79,8 @@ expects that flag off. `check-team` warns when any of these is set, in the envir
 of the user or project `settings.json`.
 
 **Agent frontmatter guards.** `scout` has `omitClaudeMd: true` (it only looks things up, so it skips
-CLAUDE.md) and `scout` / `reviewer` have `maxTurns` (40 / 80) as a runaway guard. The two `maxTurns` values
-are guesses: raise them if an agent is cut off on a legitimate task.
+CLAUDE.md) and `scout` / `optimizer` / catalog `reviewer` have `maxTurns` (40 / 80 / 80) as a runaway guard.
+The `maxTurns` values are guesses: raise them if an agent is cut off on a legitimate task.
 
 ## Install
 
@@ -117,7 +127,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Update
 
 `-Update` replaces a file only if it is still exactly what the installer wrote. A file you
 edited (or that already existed) is never overwritten: the new version is written next to it as
-`<file>.new` for you to merge. Files removed upstream are removed if you did not edit them.
+`<file>.new` for you to merge. Files removed upstream are removed if you did not edit them, except an
+agent that moved to `catalog/` (such as `reviewer` in 0.7): its `~/.claude/agents/` copy stays as your own,
+untracked file, so projects that route to it keep working; copy the catalog file into those projects
+(`crew-hire`) and delete the user-level copy when none needs it.
 A plain re-run (no `-Update`) only fills in missing files and tells you which updates are
 pending. After an update, projects get a one-line notice at session start if their
 `PROJECT.md` `agent_crew_version` differs; see [CHANGELOG.md](CHANGELOG.md).
@@ -194,12 +207,38 @@ settings.json by the installer and run from the installed copy. Use the installe
 | `roster.md` | active agents (why, evidence, trial/kept, uses, hire date for trials, retire criterion), retired | 80 lines |
 | `state.md` | goal, open tasks, running agents, pending decisions, index. Not a log. | 50 lines |
 | `roles/<agent>.md` | optional rule addendum for one agent | |
+| `shared/<topic>.md` | knowledge several agents need, kept once (see [Shared notes](#shared-notes)); `shared/README.md` explains the format | `for: [all]` 60 lines in total, 150 per agent |
 | `reports/` | long agent output (gitignored); agents return the path | |
 | `snapshots/`, `compact_log.md`, `.last-retro` | hook output (gitignored) | |
 
 `scripts/check-team.ps1 -Project .` validates caps, that active roster agents have agent
 files, at most 7 active agents, and one-line agent descriptions; it warns when more than one agent is
-`trial`, about a trial that is too old or sets a high model/effort, and about a bad `team_autonomy` value.
+`trial`, about a trial that is too old or sets a high model/effort, about a bad `team_autonomy` value, and
+about shared notes over their caps, without front matter, or naming an agent that does not exist.
+
+## Shared notes
+
+Knowledge that several agents need (a hazard, a lock file, a commit rule) should not be pasted into every
+brief or copied into each agent's memory: that costs tokens at every start, and the copies drift apart.
+It lives once, in `.claude/team/shared/<topic>.md`:
+
+```
+---
+for: [coder, tester]       # agent names, or [all] = every agent and the lead
+description: one line
+---
+- the facts, short
+```
+
+The `subagent-start` hook adds the notes whose `for:` names the agent (or `all`) to each subagent's context
+(read-only agents too); the `session-start` hook prints the lead's (`lead` or `all`) at start and after a
+compaction. `README.md` in that folder is the format description and is never passed on. Caps: the notes
+one agent receives are cut at 150 body lines (the rest are listed by path for the agent to read when it
+needs them) and the `for: [all]` notes should stay under 60 lines in total; `check-team` warns about both,
+about notes without `for:` or `description`, and about names that are no active agent, agent file or
+built-in type. The lead writes the notes, names them in briefs instead of pasting them, and `crew-retro`
+and the `optimizer` look for facts copied between agents' memories and role files to move here. A rule
+that already has a home in the project's docs stays there; the note points to it.
 
 ## Hooks
 
@@ -209,19 +248,19 @@ fail open (a broken hook never blocks work). They read the hook JSON from stdin
 
 | Hook | Event | Does |
 |---|---|---|
-| `guard-paths` | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` | Lead may write only `.claude/team/**` (except `PROJECT.md`) and `~/.claude/team/reports/**` (never USER.md or ram-guard.json there), plus the `lead_writable` globs (never settings, hooks or PROJECT.md) and, outside the project, the optional `lead_writable` list in `~/.claude/team/USER.md` (absolute or `~`-relative globs, e.g. `~/.claude/notes/**`; never settings*.json, hooks, agent files, PROJECT.md, anything inside a git repository (work tree or bare), anything in `~/.claude` except `notes/**`, shell profiles, `.ssh`, Startup folders, `.gitconfig` or credential spots (`.npmrc`, `.aws`, `.config/gh`, `.docker/config.json`, `.netrc`, `.git-credentials`); relative globs and globs starting at a drive root or the home folder are ignored; 8.3 short names are expanded first; an error while checking any lead write denies it, and the message lists what the lead may write; other agents fail open). thinker, architect, reviewer (+ `ui-reviewer`, `security-reviewer`, `perf-profiler`, + `report_only_agents`) may write only `.claude/team/reports/**`. Others unrestricted. Blocks with exit 2 and a reason. |
+| `guard-paths` | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` | Lead may write only `.claude/team/**` (except `PROJECT.md`) and `~/.claude/team/reports/**` (never USER.md or ram-guard.json there), plus the `lead_writable` globs (never settings, hooks or PROJECT.md) and, outside the project, the optional `lead_writable` list in `~/.claude/team/USER.md` (absolute or `~`-relative globs, e.g. `~/.claude/notes/**`; never settings*.json, hooks, agent files, PROJECT.md, anything inside a git repository (work tree or bare), anything in `~/.claude` except `notes/**`, shell profiles, `.ssh`, Startup folders, `.gitconfig` or credential spots (`.npmrc`, `.aws`, `.config/gh`, `.docker/config.json`, `.netrc`, `.git-credentials`); relative globs and globs starting at a drive root or the home folder are ignored; 8.3 short names are expanded first; an error while checking any lead write denies it, and the message lists what the lead may write; other agents fail open). thinker, architect, optimizer, reviewer (+ `ui-reviewer`, `security-reviewer`, `perf-profiler`, + `report_only_agents`) may write only `.claude/team/reports/**`. Others unrestricted. Blocks with exit 2 and a reason. |
 | `ram-guard` | PreToolUse `Agent\|Task`, and `Bash` / `PowerShell` with an `if` filter such as `Bash(claude *)` | Blocks starting new heavy work (a subagent, or a command matching a configured pattern) while free memory is below that job kind's threshold. Exit 2 and a reason; never kills anything. See [RAM guard](#ram-guard). |
 | `no-session-links` | PreToolUse `Bash` / `PowerShell`, with `if` filters `*git *` and `*gh *` (the script then finds `git commit` / `commit-tree` / `notes` / `tag` and `gh pr`/`issue` `create`/`edit`/`comment` anywhere in the line: `git -C x commit`, `cd x && git commit`, `gh -R o/r pr create`) | Denies (exit 2, with a reason) a command whose text, or whose `-F` / `--file` / `--body-file` file, contains a session link (a `Claude-Session:` trailer or a `claude.ai/code/session` URL) that Claude Code's own attribution text can add. Allowed when `allow_session_links: true` is in the front matter of `~/.claude/team/USER.md`. Fails open; does not see stdin (`-F -`). Time for a command it ignores: about 290 ms on one Windows machine (10 runs, average; almost all of it is the `powershell.exe` start, the script exits right after parsing the command), and it is only started for commands the `*git *` or `*gh *` filter selects. |
 | `check-caps` | PostToolUse, same matcher | Warns (never blocks) when state/routing/roster are over their cap. |
 | `pre-compact` | PreCompact | Copies `state.md` to `snapshots/`, keeps the newest 5. Inside a subagent: asks the summary to keep that agent's state file. |
-| `subagent-start` | SubagentStart | Gives each subagent that can write its own `.claude/team/agent-state/<type>-<id>.md` (Goal, Done, Next, Decisions, Files; at most 25 lines), re-read after a compaction. |
+| `subagent-start` | SubagentStart | Gives each subagent that can write its own `.claude/team/agent-state/<type>-<id>.md` (Goal, Done, Next, Decisions, Files; at most 25 lines), re-read after a compaction; and gives every subagent the [shared notes](#shared-notes) meant for it. |
 | `post-compact` | PostCompact | Appends trigger and summary to `compact_log.md`, keeps the newest 20. |
-| `session-start` | SessionStart | After a compaction: prints `state.md` and says it is authoritative. On start/resume: asks for the retro when `.last-retro` is missing or over 7 days old or a file is over its cap; notes a version mismatch. |
+| `session-start` | SessionStart | After a compaction: prints `state.md` and says it is authoritative. On start/resume: asks for the retro when `.last-retro` is missing or over 7 days old or a file is over its cap; notes a version mismatch. Both: prints the shared notes for the lead. |
 
 ### Limits
 
 - `guard-paths` sees only the **file-edit tools** (Edit, Write, MultiEdit, NotebookEdit). The lead,
-  reviewer, security-reviewer and perf-profiler also have Bash or PowerShell, and a file written
+  optimizer, reviewer, security-reviewer and perf-profiler also have Bash or PowerShell, and a file written
   through those is not seen. For the lead, writing files through Bash/PowerShell is forbidden by its
   prompt, not by the hook: it is a guard rail against mistakes, not a sandbox.
 - The lead can never edit `PROJECT.md`, `.claude/settings*.json` or hook scripts with the edit tools,
@@ -382,7 +421,7 @@ window is not in it: see "Long sessions".
 ## Long sessions
 
 **Subagents have their own windows.** Every crew agent ships an `autoCompactWindow` in its front matter (scout
-100000, thinker / architect / reviewer 150000, coder 200000): a subagent's context is re-read on every one of its
+100000, thinker / architect / optimizer 150000, coder 200000; catalog reviewer 150000): a subagent's context is re-read on every one of its
 turns, and task-scoped work rarely needs more, so they no longer inherit a 1M window. The field can only lower the
 model's window; `CLAUDE_CODE_AUTO_COMPACT_WINDOW` replaces it. The lead overrides it per project with
 `agent_compact_windows` in `.claude/team/session.json` (`{"coder": 180000}`, 100000-1000000); the session-start

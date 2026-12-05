@@ -22,7 +22,7 @@ Deleting the agent file asks in both modes (deleting files always needs consent)
   or 14 days), and did not earn its place; or
 - (`auto`) a `trial` agent's weighted share of all usage since its hire date is over 10%.
 
-Core agents (lead, coder, reviewer, scout) are not retired by this rule unless the user says so.
+Core agents (lead, coder, optimizer, scout) are not retired by this rule unless the user says so.
 
 ## Steps
 

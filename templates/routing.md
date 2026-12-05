@@ -12,8 +12,9 @@ and why. Cap: 150 lines (the retro prunes it).
 | Routine critique and ideas (`thinker`) | sonnet | high | - |
 | Critique of a hard-to-undo design (`thinker`) | opus | high | - |
 | Unclear design, interactions between systems (`architect`) | opus | high | - |
-| Review of a small diff (`reviewer`) | sonnet | medium | - |
-| Review of a change across systems (`reviewer`) | opus | high | - |
+| Process audit every ~5 merged features and at the retro (`optimizer`) | opus | high | - |
+| Review of a small diff (`reviewer`, if hired) | sonnet | medium | - |
+| Review of a change across systems (`reviewer`, if hired) | opus | high | - |
 | A bug with an unknown cause, races, state problems | opus | high-xhigh | - |
 | A big architecture decision, hard to undo | opus | xhigh-max | - |
 | OPTIONAL, untested by the maintainers: the hardest design, hard to undo | fable | xhigh-max | opus |

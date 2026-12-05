@@ -5,13 +5,20 @@
   - source startup/resume/clear: says "run the crew-retro skill now" when .last-retro is
     missing or older than 7 days or a capped team file is over its cap; says so when
     PROJECT.md agent_crew_version differs from the installed VERSION.
+  Both paths also print the shared notes meant for the lead (.claude/team/shared/*.md with `for:` naming
+  `lead` or `all`), since the lead is the main session and gets no SubagentStart.
   Also copies .claude/team/session.json lead_compact_window into the project settings.local.json autoCompactWindow,
   and agent_compact_windows into the front matter of the project's own .claude/agents/<name>.md files.
   No-op without .claude/team.
 #>
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'crew-common.ps1')
+Set-HookOutputUtf8
 $retroDays = 7
+
+function Write-LeadSharedNotes([string]$Team) {
+  try { $s = Get-SharedBrief $Team 'lead'; if ($s) { Write-Output $s } } catch { }
+}
 
 try {
   $in = Read-HookInput
@@ -29,6 +36,7 @@ try {
       Write-Output ([System.IO.File]::ReadAllText($state))
       Write-Output '----- end of state.md -----'
     }
+    Write-LeadSharedNotes $team
     exit 0
   }
 
@@ -58,6 +66,7 @@ try {
   if ($installed -and $declared -and ([string]$declared -ne $installed)) {
     Write-Output "agent-crew: PROJECT.md was written for agent-crew $declared but $installed is installed; check the CHANGELOG for template changes."
   }
+  Write-LeadSharedNotes $team
   exit 0
 } catch {
   exit 0
