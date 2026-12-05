@@ -54,7 +54,7 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
 
 9. **A thinker on sonnet/high matched opus/high on routine critique, with fewer tokens.** Why /
    evidence: same findings in a side-by-side run. Keep opus for hard-to-undo design critique.
-10. **The reviewer finds real bugs; keep it.** Why / evidence: on each of the three
+10. **In a code project the reviewer finds real bugs; hire it there** (it is in `catalog/`). Why / evidence: on each of the three
     pull requests it was tried on, an adversarial review found at least one real bug the tests
     missed (including stuck-state bugs). Opus for changes across systems; sonnet/medium for a
     small diff. Follow-up reviews cover only the fix commit.
@@ -64,7 +64,7 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
     them.** Why / evidence: it added a spawn and a context without finding anything the coder
     and CI did not. It stays in `catalog/` for projects whose checks are long and noisy.
 12. **Never call the thinker after coding started.** Why: a critique of a plan that is already
-    being built causes rework. Order: architect, thinker critique, decide, coder, reviewer.
+    being built causes rework. Order: architect, thinker critique, decide, coder, reviewer (if hired).
 
 ## Working in parallel
 
@@ -91,6 +91,11 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
     an index, under 50 lines; finished items are deleted and lasting knowledge moves to its
     cold home. Why: it is re-read after every compaction; a growing log defeats it. After a
     compaction `state.md` is authoritative over the summary.
+15a. **Knowledge several agents need lives once, in `.claude/team/shared/`, and the hooks pass it on.**
+    Why: the same fact pasted into every brief, or copied into each agent's memory, costs tokens on every
+    start and drifts apart when one copy is fixed. A note names its readers (`for:`), caps keep the
+    `all` notes small, and a rule whose home is a project doc stays there (observed in one real project,
+    not benchmarked).
 17. **Every capped file has a cap and a hook that warns.** Why: `routing.md` 150, `roster.md` 80
     and `state.md` 50 lines keep them cheap to read at every session start.
 18. **Few agents with one-line descriptions: at most 7 active; hire on evidence, retire on
@@ -101,6 +106,13 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
     (enabled only in the user-level file): then the lead hires one `trial` agent at a time and retires
     agents it hired itself without asking, within a 10% usage cap and an age limit; deleting an agent
     file always asks.
+
+18a. **Close repeating failures as a class, and audit for them periodically.** A failure fixed once by
+    name (one more exception, one more special case) comes back elsewhere. Every ~5 merged features the
+    `optimizer` looks for classes that repeated, their root mechanism in a shared tool, a general fix there
+    and an automatic check that catches the class, and measures whether its previous proposals worked.
+    Why: in one real project the same kinds of defects were fixed one by one across many deliverables
+    until a periodic audit named the shared cause (observed once, not benchmarked).
 
 ## Mechanical gotchas
 

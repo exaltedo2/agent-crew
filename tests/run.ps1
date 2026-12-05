@@ -23,7 +23,7 @@ function Check([string]$Name, [bool]$Condition, [string]$Detail = '') {
 }
 function Section([string]$Title) { Write-Host ""; Write-Host "== $Title" }
 
-function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$StdIn = $null, [string]$WorkingDirectory = $Root) {
+function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$StdIn = $null, [string]$WorkingDirectory = $Root, [switch]$Utf8) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $PsExe
   $argLine = '-NoProfile -ExecutionPolicy Bypass -File "' + $Script + '"'
@@ -34,6 +34,7 @@ function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$Std
   $psi.RedirectStandardOutput = $true
   $psi.RedirectStandardError = $true
   $psi.WorkingDirectory = $WorkingDirectory
+  if ($Utf8) { $psi.StandardOutputEncoding = New-Object System.Text.UTF8Encoding($false) }
   $p = [System.Diagnostics.Process]::Start($psi)
   if ($null -ne $StdIn) {
     $bytes = (New-Object System.Text.UTF8Encoding($false)).GetBytes($StdIn)
@@ -179,6 +180,33 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $mdl '.claude\team\routing.md'), "| Job | Model | Effort | Fallback |`n|---|---|---|---|`n| easy | sonnet | low | - |`n| hard | fable | high | opus |`n| odd | zephyr-x | high | - |`n")
   $r = Invoke-Check @('-Project', $mdl, '-ClaudeHome', (Join-Path $mdl 'claude-home'))
   Check 'unknown model without fallback only warns' (($r.Exit -eq 0) -and ($r.Out -match "WARN: routing.md row 'odd'") -and ($r.Out -notmatch "row 'hard'") -and ($r.Out -notmatch "row 'easy'")) $r.Out
+  # Shared notes: caps, broken notes and unknown names warn; exit stays 0.
+  $shc = Join-Path $Work 'sharedcheck'
+  Copy-Item -Recurse $ok $shc
+  $shcDir = Join-Path $shc '.claude\team\shared'
+  New-Item -ItemType Directory -Force -Path $shcDir | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'README.md'), "# no front matter here, and that is fine`n")
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'good.md'), "---`nfor: [coder, lead, general-purpose]`ndescription: fine`n---`nok`n")
+  $r = Invoke-Check @('-Project', $shc, '-ClaudeHome', (Join-Path $shc 'claude-home'))
+  Check 'check-team: valid shared notes and README.md give no warning' (($r.Exit -eq 0) -and ($r.Out -notmatch 'shared note')) $r.Out
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'typo.md'), "---`nfor: [revewer]`ndescription: typo`n---`nx`n")
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'nofor.md'), "---`ndescription: nobody`n---`nx`n")
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'nofm.md'), "just text`n")
+  $allBody = (1..61 | ForEach-Object { "all $_" }) -join "`n"
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'wide.md'), "---`nfor: [all]`ndescription: too wide`n---`n$allBody`n")
+  $cBody = (1..100 | ForEach-Object { "c $_" }) -join "`n"
+  [System.IO.File]::WriteAllText((Join-Path $shcDir 'coderbig.md'), "---`nfor: [coder]`ndescription: long`n---`n$cBody`n")
+  $r = Invoke-Check @('-Project', $shc, '-ClaudeHome', (Join-Path $shc 'claude-home'))
+  Check 'check-team: a shared note for an unknown agent warns' (($r.Exit -eq 0) -and ($r.Out -match "WARN: shared note \.claude/team/shared/typo\.md is for 'revewer'")) $r.Out
+  Check 'check-team: shared notes without for: or front matter warn' (($r.Out -match 'nofor\.md: no for: list') -and ($r.Out -match 'nofm\.md: no front matter') -and ($r.Out -notmatch 'README')) $r.Out
+  Check 'check-team: the all notes over 60 lines warn' ($r.Out -match "shared notes for 'all' have 61 lines in total \(cap 60\)") $r.Out
+  Check 'check-team: one agent over 150 lines warns, others do not' (($r.Out -match "shared notes for 'coder' have 162 lines \(cap 150\)") -and ($r.Out -notmatch "shared notes for 'scout'")) $r.Out
+  # A roster agent without a file that is in the agent-crew catalog: the failure says where to get it.
+  $cat = Join-Path $Work 'cataloghint'
+  Copy-Item -Recurse $ok $cat
+  Remove-Item -LiteralPath (Join-Path $cat 'claude-home\agents\reviewer.md') -Force
+  $r = Invoke-Check @('-Project', $cat, '-ClaudeHome', (Join-Path $cat 'claude-home'))
+  Check 'check-team: a roster agent missing its file but in the catalog gets a hint' (($r.Exit -eq 1) -and ($r.Out -match "'reviewer' as active but no agent file") -and ($r.Out -match 'agent-crew catalog: copy catalog/reviewer\.md')) $r.Out
 
 
   # Review fixes: malformed local price files never crash; tools list formats; old USER.md layout.
@@ -665,6 +693,38 @@ try {
   $r = Start-Hook 'startup' (ConvertTo-Slash $Work)
   Check 'session-start without .claude/team is silent' ($r.Out.Trim() -eq '')
 
+  # shared notes: subagent-start passes each agent the notes for its name or `all`, session-start the lead's
+  $sh = Join-Path $Work 'sharedproj'
+  $shDir = Join-Path $sh '.claude/team/shared'
+  New-Item -ItemType Directory -Force -Path $shDir | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $sh '.claude/team/.last-retro'), (Get-Date).ToString('o'))
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'README.md'), "# Shared notes`nREADME-BODY-NEVER-SENT`n")
+  $nonAscii = 'kar' + [char]0x131 + [char]0x15F + 'maz ' + [char]0x2192 + ' ' + [char]0x00C7
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'a-all.md'), "---`nfor: [all]`ndescription: rules for everyone`n---`n`nALL-RULE-1`nALL-RULE-2 $nonAscii`n", (New-Object System.Text.UTF8Encoding($false)))
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'b-coder.md'), "---`nfor: [coder, tester]`ndescription: build lock`n---`nCODER-ONLY-LOCK`n")
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'c-bad.md'), "no front matter BAD-NOTE-BODY`n")
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'd-lead.md'), "---`nfor:`n  - lead`ndescription: lead only`n---`nLEAD-ONLY-NOTE`n")
+  $bigBody = (1..160 | ForEach-Object { "scout line $_" }) -join "`n"
+  [System.IO.File]::WriteAllText((Join-Path $shDir 'e-big.md'), "---`nfor: [scout]`ndescription: huge scout note`n---`n$bigBody`n")
+  $shj = ConvertTo-Slash $sh
+  $ctx = { param($res) $j = $null; try { $j = $res.Out | ConvertFrom-Json } catch { }; if ($j) { [string]$j.hookSpecificOutput.additionalContext } else { '' } }
+  $c = & $ctx (Sub-Start 'scout' 's1' $shj)
+  Check 'shared notes: a read-only agent gets the all notes, not README, other agents'' or broken notes' (($c -match 'ALL-RULE-1') -and ($c -match 'ALL-RULE-2') -and ($c -match 'rules for everyone') -and ($c -notmatch 'README-BODY') -and ($c -notmatch 'CODER-ONLY') -and ($c -notmatch 'BAD-NOTE') -and ($c -notmatch 'LEAD-ONLY')) $c
+  Check 'shared notes: non-ASCII text survives the hook output (escaped JSON)' ($c -match [regex]::Escape($nonAscii)) $c
+  Check 'shared notes: subagent-start JSON is pure ASCII' (((Sub-Start 'scout' 's1' $shj).Out -cnotmatch '[^\x00-\x7F]'))
+  Check 'shared notes: a note over the 150-line cap is listed by path, not pasted' (($c -match 'not included') -and ($c -match 'shared/e-big\.md') -and ($c -notmatch 'scout line 1\b')) $c
+  $c = & $ctx (Sub-Start 'coder' 'c1' $shj)
+  Check 'shared notes: an agent gets the notes naming it plus the all notes' (($c -match 'CODER-ONLY-LOCK') -and ($c -match 'ALL-RULE-1') -and ($c -notmatch 'scout line') -and ($c -notmatch 'not included')) $c
+  $c = & $ctx (Sub-Start 'my-plugin:Tester' 't1' $shj)
+  Check 'shared notes: names match case-insensitively and without a plugin prefix' ($c -match 'CODER-ONLY-LOCK') $c
+  Check 'shared notes: the lead as a subagent gets nothing from subagent-start' (((Sub-Start 'lead' 'l1' $shj).Out.Trim()) -eq '')
+  $r = Start-Hook 'startup' $shj
+  Check 'shared notes: session-start prints the lead and all notes only' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'ALL-RULE-1') -and ($r.Out -notmatch 'CODER-ONLY') -and ($r.Out -notmatch 'scout line')) $r.Out
+  $r = Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $shj + '","hook_event_name":"SessionStart","source":"startup"}') -Utf8
+  Check 'shared notes: session-start writes UTF-8, non-ASCII text intact' ($r.Out -match [regex]::Escape($nonAscii)) $r.Out
+  $r = Start-Hook 'compact' $shj
+  Check 'shared notes: ... also after a compaction' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'authoritative')) $r.Out
+
   # session-start applies .claude/team/session.json to the project settings.local.json (user dirs are faked).
   $cwp = Join-Path $Work 'cwhook'
   $cwFake = Join-Path $Work 'cwhookhome'
@@ -1070,11 +1130,14 @@ try {
 
   $r = Invoke-Script $install @('-ClaudeHome', $home1)
   Check 'install exits 0' ($r.Exit -eq 0) ($r.Out + $r.Err)
-  Check 'agents installed' ((Test-Path "$home1\agents\lead.md") -and (Test-Path "$home1\agents\reviewer.md"))
+  Check 'agents installed' ((Test-Path "$home1\agents\lead.md") -and (Test-Path "$home1\agents\optimizer.md"))
+  Check 'reviewer is a catalog agent, not a default one' ((Test-Path "$home1\agent-crew\catalog\reviewer.md") -and -not (Test-Path "$home1\agents\reviewer.md"))
+  Check 'shared notes README template installed' (Test-Path "$home1\agent-crew\templates\shared-README.md")
   Check 'skills installed' (Test-Path "$home1\skills\crew-retro\SKILL.md")
   Check 'runtime payload installed' ((Test-Path "$home1\agent-crew\hooks\guard-paths.ps1") -and (Test-Path "$home1\agent-crew\hooks\ram-guard.ps1") -and (Test-Path "$home1\agent-crew\data\ram-guard.json") -and (Test-Path "$home1\agent-crew\scripts\ledger.ps1") -and (Test-Path "$home1\agent-crew\VERSION") -and (Test-Path "$home1\agent-crew\installed.json"))
   Check 'USER.md copied when missing' (Test-Path "$home1\team\USER.md")
-  Check 'agents: scout has omitClaudeMd and maxTurns, reviewer has maxTurns (runaway guards)' (((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^omitClaudeMd: true\r?$') -and ((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^maxTurns: \d+') -and ((Get-Content -Raw "$Root\agents\reviewer.md") -match '(?m)^maxTurns: \d+'))
+  Check 'agents: scout has omitClaudeMd and maxTurns, optimizer and catalog reviewer have maxTurns (runaway guards)' (((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^omitClaudeMd: true\r?$') -and ((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^maxTurns: \d+') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^maxTurns: \d+') -and ((Get-Content -Raw "$Root\catalog\reviewer.md") -match '(?m)^maxTurns: \d+'))
+  Check 'optimizer: opus/high, 150000 window, report-only in the guard' (((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^model: opus\r?$') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^effort: high\r?$') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^autoCompactWindow: 150000\r?$') -and ((Guard 'optimizer' "$pj/src/a.txt").Exit -eq 2) -and ((Guard 'optimizer' "$pj/.claude/team/reports/x-optimizer.md").Exit -eq 0))
   Check 'agents carry no hooks front matter and no tokens (the guard is registered once, in settings.json)' (-not (Select-String -Path "$home1\agents\*.md" -Pattern '^hooks:|@@HOOK' -Quiet))
   Check 'a backup of settings.json was made' (@(Get-ChildItem $home1 -Filter 'settings.json.bak-*').Count -eq 1)
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
@@ -1121,6 +1184,19 @@ try {
   Check '-Update keeps a user-edited file' ((Get-Content -Raw $edited) -match 'MY LOCAL EDIT')
   Check '-Update writes a .new next to the edited file' ((Test-Path "$edited.new") -and ((Get-Content -Raw "$edited.new") -notmatch 'MY LOCAL EDIT'))
   Check '-Update never touches USER.md' ((Get-Content -Raw "$home1\team\USER.md") -match 'my prefs')
+  # An agent that moved to the catalog (reviewer in 0.7) is kept by -Update and untracked; a plain removed one goes.
+  $sha2 = [System.Security.Cryptography.SHA256]::Create()
+  $rec = Get-Content -Raw $recPath | ConvertFrom-Json
+  foreach ($nm in 'reviewer', 'gone-agent') {
+    $af = "$home1\agents\$nm.md"
+    [System.IO.File]::WriteAllText($af, "---`nname: $nm`ndescription: old default agent`n---`n")
+    $rec.files | Add-Member -NotePropertyName "agents/$nm.md" -NotePropertyValue (([BitConverter]::ToString($sha2.ComputeHash([System.IO.File]::ReadAllBytes($af)))).Replace('-', '').ToLowerInvariant()) -Force
+  }
+  [System.IO.File]::WriteAllText($recPath, ($rec | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+  $r = Invoke-Script $install @('-ClaudeHome', $home1, '-Update')
+  $recAfter = Get-Content -Raw $recPath | ConvertFrom-Json
+  Check '-Update keeps an agent that moved to the catalog, untracked, and says so' ((Test-Path "$home1\agents\reviewer.md") -and -not $recAfter.files.PSObject.Properties['agents/reviewer.md'] -and ($r.Out -match 'moved to the catalog, kept as your own file: agents/reviewer\.md')) $r.Out
+  Check '-Update still removes an unedited agent that is gone upstream' ((-not (Test-Path "$home1\agents\gone-agent.md")) -and ($r.Out -match 'removed \(no longer in agent-crew\): agents/gone-agent\.md')) $r.Out
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
   Check '-Update keeps one entry per hook' (@(@($s.hooks.SessionStart) | ForEach-Object { @($_.hooks) } | Where-Object { $_.command -match [regex]::Escape("$home1" + [char]92 + 'agent-crew') }).Count -eq 1)
 
@@ -1129,6 +1205,7 @@ try {
   Check 'uninstall exits 0' ($r.Exit -eq 0) ($r.Out + $r.Err)
   Check 'uninstall removes unmodified agents and skills' (-not (Test-Path "$home1\agents\lead.md") -and -not (Test-Path "$home1\skills\crew-retro") -and -not (Test-Path "$home1\agents\scout.md"))
   Check 'uninstall keeps the file the user edited' ((Test-Path $edited) -and -not (Test-Path "$edited.new"))
+  Check 'uninstall leaves the untracked former default agent alone' (Test-Path "$home1\agents\reviewer.md")
   Check 'uninstall keeps an edited USER.md' (Test-Path "$home1\team\USER.md")
   Check 'uninstall removes the runtime copy' (-not (Test-Path "$home1\agent-crew"))
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json

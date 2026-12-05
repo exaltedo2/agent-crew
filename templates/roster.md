@@ -11,7 +11,7 @@ last_retro: never
 |---|---|---|---|---|---|---|
 | lead | talks to the user, routes the work | core | kept | - | - | never |
 | coder | implements plans, runs all checks, opens PRs | core | kept | 0 | - | never |
-| reviewer | tries to disprove a change | core | kept | 0 | - | never |
+| optimizer | audits the process every ~5 features: repeating failure classes, token waste | core | kept | 0 | - | never |
 | scout | cheap fact search | core | kept | 0 | - | 0 spawns in 5 merged PRs |
 
 Status is `trial` (a new agent, judged after 3 uses) or `kept`. At most one agent is `trial` at a time.
@@ -22,7 +22,8 @@ the others: the 10% usage cap and the age limit of a trial, and the 0-spawn coun
 
 ## Candidates later
 
-<!-- agent | condition that makes it worth hiring, for example: ui-reviewer | once screens exist.
+<!-- agent | condition that makes it worth hiring, for example: ui-reviewer | once screens exist;
+reviewer | once there is code whose bugs the tests miss (catalog/reviewer.md).
 With `team_autonomy: auto` the lead hires it as `trial` when the condition becomes true. -->
 
 ## Retired

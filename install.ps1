@@ -21,7 +21,7 @@
 .PARAMETER ClaudeHome  Target folder (default: $HOME\.claude). Use a temp folder to try it out.
 .PARAMETER NoSettings  Do not touch settings.json (hooks then only work through the agents' own front matter).
 .PARAMETER Update      Replace installed files that are unchanged by you with the new version; remove files
-                       that no longer exist in agent-crew.
+                       that no longer exist in agent-crew (an agent that moved to catalog\ is kept and untracked).
 .PARAMETER Uninstall   Remove what was installed (files you edited are kept) and the hook entries.
 #>
 [CmdletBinding()]
@@ -355,6 +355,13 @@ if ($Update) {
     if ($planKeys.ContainsKey($key)) { continue }
     $dest = Join-Path $ClaudeHome ($key.Replace('/', '\'))
     if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { $rec.files.Remove($key); continue }
+    # An agent that moved from the default team to the catalog stays: projects may still route to it.
+    # It is no longer tracked, so it becomes the user's file (an update or uninstall never removes it).
+    if ($key -match '^agents/([^/]+\.md)$' -and (Test-Path -LiteralPath (Join-Path (Join-Path $Source 'catalog') $Matches[1]) -PathType Leaf)) {
+      $rec.files.Remove($key)
+      Write-Host "  moved to the catalog, kept as your own file: $key (projects that use it keep working; copy catalog/$($Matches[1]) into a project's .claude/agents/ with crew-hire, then delete this copy when no project needs it)"
+      continue
+    }
     if ((Get-Sha256 ([System.IO.File]::ReadAllBytes($dest))) -eq $rec.files[$key]) {
       Remove-Item -LiteralPath $dest -Force; $rec.files.Remove($key)
       Write-Host "  removed (no longer in agent-crew): $key"

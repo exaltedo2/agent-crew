@@ -12,7 +12,7 @@ Run by the lead. `$CREW` is `~/.claude/agent-crew`. With `team_autonomy: ask` (t
 
 Hire only on evidence, never on a hunch:
 - the lead pasted the same 300+ words of instructions into 3 or more briefs; or
-- a class of failure keeps slipping through (the reviewer or CI finds the same kind of bug again); or
+- a class of failure keeps slipping through (a review, the optimizer or CI finds the same kind of bug again); or
 - a "Candidates later" condition in `roster.md` became true (for example "ui-reviewer once screens exist").
   When you hire it, remove its Candidates-later entry.
 
@@ -24,12 +24,14 @@ user decides anyway.
 
 ## The ladder: use the cheapest rung that works
 
-1. **Role addendum**: a file `.claude/team/roles/<agent>.md` with extra rules for an agent that
-   already exists (every agent reads its own addendum). Best for project-specific rules.
+1. **Shared note or role addendum.** Facts several agents need: a shared note
+   `.claude/team/shared/<topic>.md` with a `for:` list (the hooks pass it on; see its `README.md`); a
+   repeated paste in briefs is usually this. Extra rules for one agent that already exists: a role
+   addendum `.claude/team/roles/<agent>.md` (every agent reads its own). Both are team files the lead writes.
 2. **Skill**: a `SKILL.md` for a procedure that several agents or sessions repeat. Put it in
    `.claude/skills/<name>/SKILL.md` (project) or `~/.claude/skills/` (every project).
 3. **New agent**: only if the job needs its own tools, model or isolation that no existing agent
-   has. First look in `$CREW/catalog/` (tester, ui-reviewer, security-reviewer, docs-writer,
+   has. First look in `$CREW/catalog/` (reviewer, tester, ui-reviewer, security-reviewer, docs-writer,
    perf-profiler); copy it unchanged instead of writing a new one.
 
 ## Limits

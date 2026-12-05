@@ -54,8 +54,9 @@ report which answers were given and which were defaulted. When interactive, alwa
 
 ## 3. Propose the roster (one message, the user answers in one line)
 
-Minimal core: `lead`, `coder`, `reviewer`, `scout`. Add `thinker` and `architect` only if
+Minimal core: `lead`, `coder`, `optimizer`, `scout`. Add `thinker` and `architect` only if
 the work is design-heavy. Offer catalog roles only with a reason tied to an answer:
+`reviewer` (the deliverable is code: an adversarial review of each diff finds bugs the tests miss),
 `tester` (checks are long and noisy), `ui-reviewer` (there is a visual UI),
 `security-reviewer` (auth, secrets, untrusted input), `docs-writer` (docs drift often),
 `perf-profiler` (performance matters). At most 7 active agents. The user approves this roster, so
@@ -72,6 +73,9 @@ The lead writes the files that are its own (a hook blocks the file-edit tools el
 - `roster.md` from the template: only the agents of the roster, all with status `kept`, `Since` `-` and Evidence `user-approved`.
 - `state.md` from the template, with the Goal filled and `updated:` set to the current time.
 - `.last-retro` containing the current ISO timestamp (so the retro is not due at once).
+- `shared/README.md` from `$CREW/templates/shared-README.md` (the format of shared notes; no notes yet).
+  Facts several agents will need (for example a hazard every agent must respect) go into
+  `shared/<topic>.md` with a `for:` list instead of into every brief.
 - no `reports/` or `snapshots/` folder: agents and hooks create them when first needed.
 
 If a write to `.claude/team/` is refused (not approved, or a headless run), do not retry in a

@@ -8,7 +8,13 @@
 $script:CrewCaps = [ordered]@{ 'state.md' = 50; 'routing.md' = 150; 'roster.md' = 80 }
 $script:CrewMaxActiveAgents = 7
 # Agents that may write only into .claude/team/reports/ (PROJECT.md report_only_agents adds to it).
-$script:CrewReportOnlyAgents = @('thinker', 'architect', 'reviewer', 'ui-reviewer', 'security-reviewer', 'perf-profiler')
+$script:CrewReportOnlyAgents = @('thinker', 'architect', 'optimizer', 'reviewer', 'ui-reviewer', 'security-reviewer', 'perf-profiler')
+# Shared notes (.claude/team/shared/<topic>.md): body lines one agent receives at most, and the total of the
+# notes meant for every agent (`for: [all]`). Over a cap the hook lists the rest by path; check-team warns.
+$script:SharedMaxLinesPerAgent = 150
+$script:SharedMaxLinesAll = 60
+# Claude Code's built-in subagent types: valid names in a shared note's `for:` list.
+$script:BuiltinAgentTypes = @('general-purpose', 'explore', 'plan', 'statusline-setup', 'claude-code-guide')
 
 function Read-StdinText {
   # Reads all of stdin as UTF-8. Returns '' when there is none.
@@ -25,6 +31,23 @@ function ConvertFrom-HookText {
   param([string]$Text)
   if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
   try { return ($Text | ConvertFrom-Json) } catch { return $null }
+}
+
+function ConvertTo-AsciiJson {
+  # Compressed JSON with every non-ASCII character escaped as \uXXXX: hook stdout is written in the console
+  # code page (cp857, cp1252, ...), which would mangle Turkish or other non-ASCII text in additionalContext.
+  param([object]$Value, [int]$Depth = 4)
+  $j = $Value | ConvertTo-Json -Compress -Depth $Depth
+  $sb = New-Object System.Text.StringBuilder
+  foreach ($ch in $j.ToCharArray()) {
+    if ([int]$ch -gt 127) { [void]$sb.Append('\u').Append(([int]$ch).ToString('x4')) } else { [void]$sb.Append($ch) }
+  }
+  return $sb.ToString()
+}
+
+function Set-HookOutputUtf8 {
+  # Plain-text hook output (SessionStart) in UTF-8 instead of the console code page; fails open.
+  try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 }
 
 function Read-HookInput {
@@ -919,4 +942,76 @@ function Remove-OldAgentState {
   foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | Where-Object { $_.LastWriteTime -lt $cut })) {
     Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
   }
+}
+
+# ---------- shared notes ----------
+# Knowledge several agents need lives once, in .claude/team/shared/<topic>.md, with front matter
+# `for: [all]` or `for: [coder, reviewer]` and a one-line `description`. The SubagentStart hook gives each
+# subagent the notes meant for it (its name or `all`), the SessionStart hook gives the lead its notes.
+# README.md in that folder explains the format and is never injected.
+
+function Get-SharedNotes {
+  # Every note in .claude/team/shared (name order): File, Rel, For (lower-case names), Description, Body,
+  # Lines (body lines), Problem (why it can never be delivered, or $null).
+  param([string]$Team)
+  $dir = Join-Path $Team 'shared'
+  $out = @()
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $out }
+  foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | Sort-Object Name)) {
+    if ($f.Name -ieq 'README.md') { continue }
+    $lines = @([System.IO.File]::ReadAllLines($f.FullName))
+    $problem = $null; $for = @(); $desc = ''; $bodyStart = 0
+    if ($lines.Count -eq 0 -or $lines[0].Trim() -ne '---') { $problem = 'no front matter (--- for: [...] / description: ... ---)' }
+    else {
+      $end = -1
+      for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i].Trim() -eq '---') { $end = $i; break } }
+      if ($end -lt 0) { $problem = 'front matter is not closed' }
+      else {
+        $bodyStart = $end + 1
+        $fm = Get-FrontMatter $f.FullName
+        $for = @(@($fm['for']) | ForEach-Object { ([string]$_).Trim().Trim('`').ToLowerInvariant() } | Where-Object { $_ })
+        $desc = (@($fm['description']) -join ' ').Trim()
+        if ($for.Count -eq 0) { $problem = 'no for: list (for: [all] or for: [coder, reviewer])' }
+        elseif ($desc -eq '') { $problem = 'no description' }
+      }
+    }
+    $body = @()
+    if (-not $problem) { $body = @($lines | Select-Object -Skip $bodyStart) }
+    while ($body.Count -gt 0 -and [string]::IsNullOrWhiteSpace($body[0])) { $body = @($body | Select-Object -Skip 1) }
+    while ($body.Count -gt 0 -and [string]::IsNullOrWhiteSpace($body[$body.Count - 1])) { $body = @($body | Select-Object -First ($body.Count - 1)) }
+    $out += [pscustomobject]@{
+      File = $f.Name; Rel = ".claude/team/shared/$($f.Name)"; For = $for; Description = $desc
+      Body = ($body -join "`n"); Lines = $body.Count; Problem = $problem
+    }
+  }
+  return $out
+}
+
+function Get-SharedNotesFor {
+  # The deliverable notes for one agent: `all` notes first, then the ones naming it.
+  param([object[]]$Notes, [string]$Agent)
+  $a = $Agent.ToLowerInvariant()
+  $ok = @($Notes | Where-Object { -not $_.Problem })
+  return @(@($ok | Where-Object { $_.For -contains 'all' }) + @($ok | Where-Object { ($_.For -notcontains 'all') -and ($_.For -contains $a) }))
+}
+
+function Get-SharedBrief {
+  # Text for an agent's context: its notes up to the per-agent cap, the rest listed by path. $null if none.
+  param([string]$Team, [string]$Agent)
+  $mine = @(Get-SharedNotesFor @(Get-SharedNotes $Team) $Agent)
+  if ($mine.Count -eq 0) { return $null }
+  $sb = New-Object System.Text.StringBuilder
+  [void]$sb.Append("agent-crew: shared notes for '$Agent' (.claude/team/shared/, the team's single copy). Follow them; do not copy them into your memory, role file or replies (point to the file instead). If one is wrong or outdated, say so in your reply.")
+  $used = 0; $left = @()
+  foreach ($n in $mine) {
+    if ($used + $n.Lines -gt $script:SharedMaxLinesPerAgent) { $left += $n; continue }
+    $used += $n.Lines
+    [void]$sb.Append("`n----- $($n.Rel): $($n.Description) -----`n$($n.Body)")
+  }
+  if ($left.Count -gt 0) {
+    $list = ($left | ForEach-Object { "$($_.Rel) ($($_.Description))" }) -join '; '
+    [void]$sb.Append("`n----- not included (over the $($script:SharedMaxLinesPerAgent)-line cap; read them yourself if your task needs them): $list")
+  }
+  [void]$sb.Append("`n----- end of shared notes -----")
+  return $sb.ToString()
 }

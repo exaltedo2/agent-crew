@@ -23,6 +23,10 @@
   high, xhigh or max. `team_autonomy: ask|auto`: `auto` counts only when the front matter of
   <ClaudeHome>\team\USER.md says so; the one in .claude/team/PROJECT.md can only restrict (`ask`): `auto` there
   is ignored with a warning, any other value warns and counts as `ask`. Prints INFO when `auto` is in effect.
+  Shared notes (.claude/team/shared/*.md, README.md excepted): warns when a note has no front matter, no `for:` list
+  or no description, when `for:` names an agent that is neither `all`, `lead`, a built-in agent type, an active
+  roster agent nor an agent file, when the `for: [all]` notes exceed 60 lines in total, and when the notes one
+  agent receives exceed 150 lines. A roster agent without a file gets a hint when it is in the agent-crew catalog.
 
 .PARAMETER Project     Project folder (default: current folder).
 .PARAMETER ClaudeHome  User-level Claude folder (default: $HOME\.claude).
@@ -95,7 +99,11 @@ foreach ($agent in $active) {
     (Join-Path $ClaudeHome "agents/$agent.md")
   )
   $found = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-  if (-not $found) { $problems.Add("roster lists '$agent' as active but no agent file exists (looked in .claude/agents and $ClaudeHome\agents)"); continue }
+  if (-not $found) {
+    $hint = ''
+    if (Test-Path -LiteralPath (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'catalog') "$agent.md") -PathType Leaf) { $hint = "; it is in the agent-crew catalog: copy catalog/$agent.md to the project's .claude/agents/ (crew-hire)" }
+    $problems.Add("roster lists '$agent' as active but no agent file exists (looked in .claude/agents and $ClaudeHome\agents)$hint"); continue
+  }
 
   $lines = [System.IO.File]::ReadAllLines($found)
   if ($lines.Length -eq 0 -or $lines[0].Trim() -ne '---') { $problems.Add("agent '$agent': $found has no front matter"); continue }
@@ -354,6 +362,38 @@ foreach ($e in $acw.Entries) {
     $cur = Get-FrontMatterNumber $af 'autoCompactWindow'
     $curText = if ($null -eq $cur) { 'none' } else { [string]$cur }
     if ($cur -ne $e.Value) { $warnings.Add("session.json says $($e.Name) $($e.Value) but .claude/agents/$($e.Name).md has $curText; the hook syncs it at the next session start.") }
+  }
+}
+
+# Shared notes (.claude/team/shared/*.md): every note must reach someone, and stay under the caps the hooks use.
+$sharedNotes = @(Get-SharedNotes $team)
+if ($sharedNotes.Count -gt 0) {
+  $known = @{ 'all' = $true; 'lead' = $true }
+  foreach ($b in $script:BuiltinAgentTypes) { $known[$b] = $true }
+  foreach ($a in $active) { $known[$a.ToLowerInvariant()] = $true }
+  foreach ($d in @((Join-Path $Project '.claude/agents'), (Join-Path $ClaudeHome 'agents'))) {
+    if (Test-Path -LiteralPath $d -PathType Container) {
+      foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.md' -File)) { $known[$f.BaseName.ToLowerInvariant()] = $true }
+    }
+  }
+  $allLines = 0
+  foreach ($n in $sharedNotes) {
+    if ($n.Problem) { $warnings.Add("shared note $($n.Rel): $($n.Problem); no agent receives it."); continue }
+    foreach ($name in $n.For) {
+      if (-not $known.ContainsKey($name)) { $warnings.Add("shared note $($n.Rel) is for '$name', which is neither 'all', 'lead', an active roster agent nor an agent file: nobody of that name receives it.") }
+    }
+    if ($n.For -contains 'all') { $allLines += $n.Lines }
+  }
+  if ($allLines -gt $script:SharedMaxLinesAll) {
+    $warnings.Add("shared notes for 'all' have $allLines lines in total (cap $($script:SharedMaxLinesAll)): every agent and the lead read them at each start; move agent-specific lines to notes with a narrower for: list.")
+  }
+  $targets = @('lead') + @($active | ForEach-Object { $_.ToLowerInvariant() }) + @($sharedNotes | ForEach-Object { $_.For } | Where-Object { $_ -ne 'all' })
+  foreach ($t in @($targets | Select-Object -Unique)) {
+    $sum = 0
+    foreach ($n in @(Get-SharedNotesFor $sharedNotes $t)) { $sum += $n.Lines }
+    if ($sum -gt $script:SharedMaxLinesPerAgent) {
+      $warnings.Add("shared notes for '$t' have $sum lines (cap $($script:SharedMaxLinesPerAgent)): the hook passes only the notes that fit and lists the rest by path; shorten or split them.")
+    }
   }
 }
 

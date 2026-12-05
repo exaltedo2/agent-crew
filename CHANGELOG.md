@@ -4,11 +4,33 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
-## Unreleased
+## 0.7.0 - 2026-12-05
 
+- **Shared notes.** Knowledge several agents need lives once in `.claude/team/shared/<topic>.md` (front matter
+  `for: [all]` or `for: [coder, reviewer]`, one-line `description`) instead of in every brief and every agent's
+  memory. `subagent-start` adds the notes for an agent's name or `all` to its context (read-only agents too);
+  `session-start` prints the lead's (`lead` or `all`) at start and after a compaction. Caps: 150 body lines per
+  agent (the rest listed by path), `for: [all]` 60 lines in total. `check-team` warns about caps, notes without
+  `for:` / `description` and names that match no agent. `crew-bootstrap` writes `shared/README.md` (new
+  `templates/shared-README.md`); `lead.md`: name a note in a brief, never paste it; `crew-retro` and `crew-hire`
+  move facts repeated across memories, role files and briefs into notes.
+- **New default agent `optimizer`** (opus / high, `autoCompactWindow` 150000, `maxTurns` 80, report-only): every
+  ~5 merged features and at the retro it finds repeating failure classes and token or time waste in reports,
+  agent memories, team files, `git log` and the ledger, and writes at most 8 prioritized general fixes (root
+  mechanism, fix in the shared tool, automatic check), measuring whether its previous report's items worked.
+- **`reviewer` moved from the default team to `catalog/`** (unchanged). Code projects hire it back with `crew-hire`;
+  `crew-bootstrap` offers it when the deliverable is code. Without it the coder's run of all checks is the gate.
+  Templates (roster, routing), `lead.md`, `crew-retire` (core agents) and the docs follow. Upgrade: `install.ps1
+  -Update` keeps an installed `~/.claude/agents/<name>.md` whose agent moved to the catalog as your own untracked
+  file, so projects whose roster lists `reviewer` keep working; `check-team` points to the catalog when a roster
+  agent has no file. Copy `catalog/reviewer.md` into those projects' `.claude/agents/` before deleting it.
+- Fix: hook output was written in the console code page (cp857, cp1252, ...), so non-ASCII text in `state.md`
+  (session-start) or in shared notes reached the model mangled. `subagent-start` now escapes non-ASCII in its
+  JSON and `session-start` writes UTF-8.
+- `docs/RULES.md`: 15a (shared notes) and 18a (close repeating failures as a class, periodic audit); rule 10
+  now says to hire the reviewer in code projects.
 - lead: role work goes to the role agent (its memory/state hold the lessons), small jobs excepted.
-
-- Docs only (no `VERSION` bump): five field lessons in `docs/RULES.md` (reviewer "try to disprove" briefs,
+- Docs: five field lessons in `docs/RULES.md` (reviewer "try to disprove" briefs,
   shared generated files across parallel coders, resume after a 429, fresh agent after 2+ review rounds,
   whole-system test with real components) and a README "Field report". Observed once, not benchmarked.
 
