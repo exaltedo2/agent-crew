@@ -70,6 +70,7 @@ $HookPlan += @(
   @{ Event = 'PreCompact';   Matcher = $null; Script = 'pre-compact'; If = $null },
   @{ Event = 'PostCompact';  Matcher = $null; Script = 'post-compact'; If = $null },
   @{ Event = 'SessionStart'; Matcher = $null; Script = 'session-start'; If = $null },
+  @{ Event = 'UserPromptSubmit'; Matcher = $null; Script = 'state-upkeep'; If = $null },
   @{ Event = 'SubagentStart'; Matcher = $null; Script = 'subagent-start'; If = $null }
 )
 

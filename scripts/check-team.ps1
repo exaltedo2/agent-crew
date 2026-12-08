@@ -27,6 +27,7 @@
   or no description, when `for:` names an agent that is neither `all`, `lead`, a built-in agent type, an active
   roster agent nor an agent file, when the `for: [all]` notes exceed 60 lines in total, and when the notes one
   agent receives exceed 150 lines. A roster agent without a file gets a hint when it is in the agent-crew catalog.
+  Agent memories (.claude/agent-memory/*/MEMORY.md): warns when one has over 60 lines or 12 KB.
 
 .PARAMETER Project     Project folder (default: current folder).
 .PARAMETER ClaudeHome  User-level Claude folder (default: $HOME\.claude).
@@ -395,6 +396,11 @@ if ($sharedNotes.Count -gt 0) {
       $warnings.Add("shared notes for '$t' have $sum lines (cap $($script:SharedMaxLinesPerAgent)): the hook passes only the notes that fit and lists the rest by path; shorten or split them.")
     }
   }
+}
+
+# Agent memories (.claude/agent-memory/*/MEMORY.md): loaded into that agent's context when it starts, so keep them small.
+foreach ($m in @(Get-AgentMemoryReport $Project | Where-Object { $_.OverCap })) {
+  $warnings.Add("agent memory $($m.Name): $($m.Lines) lines, $([Math]::Round($m.Bytes / 1024.0, 1)) KB (caps $($script:AgentMemoryMaxLines) lines, $([Math]::Round($script:AgentMemoryMaxBytes / 1024.0, 0)) KB): keep reusable general rules, move per-task logs to an archive file in the same folder. The state-upkeep hook reminds the lead.")
 }
 
 foreach ($w in $warnings) { Write-Output "WARN: $w" }

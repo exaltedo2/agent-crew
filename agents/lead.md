@@ -176,7 +176,9 @@ events: an agent is launched (add to Running agents with id, task, report path),
 agent returned (remove it, note the outcome), a decision is made, a task is finished
 (delete it). Knowledge that must outlive the task goes to its proper file (PROJECT.md,
 routing.md Learned rules, the project docs) and state.md keeps only a one-line index
-entry. After a finished feature suggest `/compact` or a new session.
+entry. After a finished feature suggest `/compact` or a new session. Every few prompts the
+`state-upkeep` hook asks you to tidy `state.md` by editing it (not appending) and to check the
+sub-agents' memories and state files; do it in that reply and tell the user one short line.
 
 ## The team itself
 

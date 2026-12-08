@@ -101,7 +101,7 @@ It copies:
 | `hooks/`, `scripts/`, `data/`, `templates/`, `catalog/`, `docs/RULES.md`, `VERSION` | `~/.claude/agent-crew/` (the hooks run from here) |
 | `templates/USER.md` | `~/.claude/team/USER.md`, **only if missing** |
 
-and merges the hook entries (12 with the defaults) into `~/.claude/settings.json` (a backup is made first; running
+and merges the hook entries (18 with the defaults) into `~/.claude/settings.json` (a backup is made first; running
 it again never duplicates entries; your other settings are kept). What was installed, with
 a hash of each file, is recorded in `~/.claude/agent-crew/installed.json`.
 
@@ -209,7 +209,7 @@ settings.json by the installer and run from the installed copy. Use the installe
 | `roles/<agent>.md` | optional rule addendum for one agent | |
 | `shared/<topic>.md` | knowledge several agents need, kept once (see [Shared notes](#shared-notes)); `shared/README.md` explains the format | `for: [all]` 60 lines in total, 150 per agent |
 | `reports/` | long agent output (gitignored); agents return the path | |
-| `snapshots/`, `compact_log.md`, `.last-retro` | hook output (gitignored) | |
+| `snapshots/`, `compact_log.md`, `.last-retro`, `.state-upkeep.json` | hook output (gitignored) | |
 
 `scripts/check-team.ps1 -Project .` validates caps, that active roster agents have agent
 files, at most 7 active agents, and one-line agent descriptions; it warns when more than one agent is
@@ -244,7 +244,7 @@ that already has a home in the project's docs stays there; the note points to it
 
 All hooks are PowerShell scripts that do nothing when there is no `.claude/team` folder, and
 fail open (a broken hook never blocks work). They read the hook JSON from stdin
-(`cwd`, `tool_input.file_path`, `agent_type`, `source`, `trigger`, `compact_summary`).
+(`cwd`, `session_id`, `tool_input.file_path`, `agent_type`, `source`, `trigger`, `compact_summary`).
 
 | Hook | Event | Does |
 |---|---|---|
@@ -256,6 +256,7 @@ fail open (a broken hook never blocks work). They read the hook JSON from stdin
 | `subagent-start` | SubagentStart | Gives each subagent that can write its own `.claude/team/agent-state/<type>-<id>.md` (Goal, Done, Next, Decisions, Files; at most 25 lines), re-read after a compaction; and gives every subagent the [shared notes](#shared-notes) meant for it. |
 | `post-compact` | PostCompact | Appends trigger and summary to `compact_log.md`, keeps the newest 20. |
 | `session-start` | SessionStart | After a compaction: prints `state.md` and says it is authoritative. On start/resume: asks for the retro when `.last-retro` is missing or over 7 days old or a file is over its cap; notes a version mismatch. Both: prints the shared notes for the lead. |
+| `state-upkeep` | UserPromptSubmit (the main session, so the lead only) | Counts the prompts of each session (`.claude/team/.state-upkeep.json`, gitignored, newest 20 sessions). Every 5th prompt (`state_upkeep_every` in `session.json`; `0` = off) it adds a reminder of under about 1200 characters: edit `state.md` instead of appending (archive finished lines, refresh stale ones, merge duplicates, add new decisions and requests, refresh `updated:`), with its line count against the cap, its `updated:` value and the hours since the last edit; and check the sub-agents: it lists only the `.claude/agent-memory/*/MEMORY.md` files over 60 lines or 12 KB, with lines dated over 14 days ago or machine-specific absolute paths, and the `.claude/team/agent-state/*.md` files older than a day whose agent id is not in `state.md` (to move to `agent-state/_archive/`). The lead prunes flagged memories itself where it may write (otherwise it delegates) and tells the user one short line. |
 
 ### Limits
 
@@ -276,6 +277,7 @@ fail open (a broken hook never blocks work). They read the hook JSON from stdin
   (measured on one Windows machine). An Edit or Write call pays for two (guard before, caps after),
   about 0.7 s. The guard reads stdin and exits before loading anything when there is no
   `agent_type`, but the process start itself cannot be avoided.
+  `state-upkeep` adds one such start to every prompt you send (it prints nothing four prompts out of five).
 
 ## RAM guard
 

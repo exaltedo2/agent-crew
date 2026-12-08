@@ -97,7 +97,7 @@ for tool in ("Bash", "PowerShell"):
         plan.append(("PreToolUse", tool, "no-session-links", "%s(%s)" % (tool, g)))
 plan += [("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "check-caps", None),
          ("PreCompact", None, "pre-compact", None), ("PostCompact", None, "post-compact", None),
-         ("SessionStart", None, "session-start", None)]
+         ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None)]
 def cmd(s): return 'pwsh -NoProfile -ExecutionPolicy Bypass -File "%s/hooks/%s.ps1"' % (crew, s)
 ours_cmds = set(cmd(p[2]) for p in plan)
 class Ours:
