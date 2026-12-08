@@ -1015,3 +1015,181 @@ function Get-SharedBrief {
   [void]$sb.Append("`n----- end of shared notes -----")
   return $sb.ToString()
 }
+
+# ---------- state upkeep ----------
+# The state-upkeep hook (UserPromptSubmit, the lead only) reminds the lead every N-th prompt to tidy state.md
+# and to check the sub-agents' memories and state files. check-team uses the same memory caps.
+
+$script:StateUpkeepDefaultEvery = 5
+$script:StateUpkeepKeepSessions = 20
+$script:StateUpkeepMaxChars = 1200
+$script:AgentMemoryMaxLines = 60
+$script:AgentMemoryMaxBytes = 12288
+$script:AgentMemoryStaleDays = 14
+$script:AgentStateIdleDays = 1
+
+function Get-StateUpkeepEvery {
+  # Prompts between two reminders: session.json `state_upkeep_every` (whole number >= 1; 0 = off), default 5.
+  param([string]$Team)
+  $j = Read-JsonFile (Join-Path $Team 'session.json')
+  if ($null -eq $j) { return $script:StateUpkeepDefaultEvery }
+  $p = $j.PSObject.Properties['state_upkeep_every']
+  if (-not $p -or $null -eq $p.Value) { return $script:StateUpkeepDefaultEvery }
+  $v = $p.Value
+  if ($v -is [string] -or $v -is [bool] -or -not ($v -is [ValueType])) { return $script:StateUpkeepDefaultEvery }
+  $d = [double]$v
+  if ([double]::IsNaN($d) -or [double]::IsInfinity($d) -or $d -ne [Math]::Floor($d) -or $d -lt 0 -or $d -gt 1000000) { return $script:StateUpkeepDefaultEvery }
+  return [int]$d
+}
+
+function Update-StateUpkeepCounter {
+  # Adds one prompt to this session's counter in <project>/.claude/team/.state-upkeep.json (kept out of git) and
+  # returns the new count, or 0 when it could not be saved. At most StateUpkeepKeepSessions sessions are kept (newest).
+  param([string]$Project, [string]$SessionId)
+  if ([string]::IsNullOrWhiteSpace($SessionId)) { $SessionId = 'default' }
+  $path = Join-Path $Project '.claude/team/.state-upkeep.json'
+  $existed = Test-Path -LiteralPath $path -PathType Leaf
+  $sessions = @{}
+  $j = Read-JsonFile $path
+  if ($j -and $j.PSObject.Properties['sessions'] -and $j.sessions) {
+    foreach ($p in $j.sessions.PSObject.Properties) {
+      $n = 0
+      try { $n = [int]$p.Value.n } catch { }
+      $sessions[[string]$p.Name] = @{ n = $n; t = [string]$p.Value.t }
+    }
+  }
+  $count = 1
+  if ($sessions.ContainsKey($SessionId)) { $count = [int]$sessions[$SessionId].n + 1 }
+  $sessions[$SessionId] = @{ n = $count; t = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+  $keep = @($sessions.Keys | Sort-Object { $sessions[$_].t } -Descending | Select-Object -First $script:StateUpkeepKeepSessions)
+  $out = [ordered]@{}
+  foreach ($k in ($keep | Sort-Object)) { $out[$k] = [ordered]@{ n = $sessions[$k].n; t = $sessions[$k].t } }
+  try {
+    [System.IO.File]::WriteAllText($path, ([ordered]@{ sessions = $out } | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding($false)))
+  } catch { return 0 }
+  if (-not $existed) { try { Add-SessionJsonToGitignore $Project '.claude/team/.state-upkeep.json' } catch { } }
+  return $count
+}
+
+function Get-AgentMemoryReport {
+  # One entry per .claude/agent-memory/<agent>/MEMORY.md: Name, Lines, Bytes, Stale (lines whose newest ISO date is
+  # older than AgentMemoryStaleDays), AbsPaths (lines with a drive-letter or /home, /Users path: memories are shared
+  # across machines), OverCap ($true over the line or byte cap).
+  param([string]$Project)
+  $out = @()
+  $root = Join-Path $Project '.claude/agent-memory'
+  if (-not (Test-Path -LiteralPath $root -PathType Container)) { return $out }
+  $cut = (Get-Date).Date.AddDays(-$script:AgentMemoryStaleDays)
+  $pathRe = '(?<![A-Za-z])[A-Za-z]:[\\/]|(?<![\w.:/])/(?:home|Users)/[\w.-]+'
+  foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $f = Join-Path $dir.FullName 'MEMORY.md'
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+    try {
+      $lines = [System.IO.File]::ReadAllLines($f)
+      $bytes = (Get-Item -LiteralPath $f).Length
+      $stale = 0; $abs = 0
+      foreach ($l in $lines) {
+        if ($l -match $pathRe) { $abs++ }
+        $newest = $null
+        foreach ($m in [regex]::Matches($l, '\b\d{4}-\d{2}-\d{2}\b')) {
+          $d = [datetime]::MinValue
+          if ([datetime]::TryParseExact($m.Value, 'yyyy-MM-dd', [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::None, [ref]$d)) {
+            if ($null -eq $newest -or $d -gt $newest) { $newest = $d }
+          }
+        }
+        if ($null -ne $newest -and $newest -lt $cut) { $stale++ }
+      }
+      $out += [pscustomobject]@{
+        Name = $dir.Name; Lines = $lines.Length; Bytes = $bytes; Stale = $stale; AbsPaths = $abs
+        OverCap = ($lines.Length -gt $script:AgentMemoryMaxLines -or $bytes -gt $script:AgentMemoryMaxBytes)
+      }
+    } catch { }
+  }
+  return $out
+}
+
+function Get-IdleAgentStateFiles {
+  # Names of .claude/team/agent-state/*.md older than AgentStateIdleDays whose agent id (the part of the name after
+  # the last '-') is not mentioned in state.md, i.e. the agent is not listed as running. Count = all state files.
+  param([string]$Team)
+  $r = @{ Count = 0; Idle = @() }
+  $dir = Join-Path $Team 'agent-state'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $r }
+  $stateText = ''
+  $sp = Join-Path $Team 'state.md'
+  if (Test-Path -LiteralPath $sp -PathType Leaf) { try { $stateText = [System.IO.File]::ReadAllText($sp) } catch { } }
+  $cut = (Get-Date).AddDays(-$script:AgentStateIdleDays)
+  $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File -ErrorAction SilentlyContinue)
+  $r.Count = $files.Count
+  foreach ($f in ($files | Sort-Object LastWriteTime)) {
+    if ($f.LastWriteTime -ge $cut) { continue }
+    $id = $f.BaseName
+    $i = $id.LastIndexOf('-')
+    if ($i -ge 0 -and $i -lt $id.Length - 1) { $id = $id.Substring($i + 1) }
+    if ($stateText.IndexOf($id, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    $r.Idle += $f.Name
+  }
+  return $r
+}
+
+function Get-StateUpkeepText {
+  # The additionalContext of the state-upkeep hook (about StateUpkeepMaxChars characters at most).
+  param([string]$Project, [string]$Team, [int]$Count, [int]$Every)
+  $inv = [System.Globalization.CultureInfo]::InvariantCulture
+  $statePath = Join-Path $Team 'state.md'
+  $now = Get-Date
+  if (Test-Path -LiteralPath $statePath -PathType Leaf) {
+    $lines = [System.IO.File]::ReadAllLines($statePath)
+    $upd = 'none'
+    foreach ($l in $lines) { if ($l -match '^\s*updated:\s*(.+?)\s*$') { $upd = $Matches[1] } }
+    if ($upd.Length -gt 40) { $upd = $upd.Substring(0, 40) }
+    $hours = ($now - (Get-Item -LiteralPath $statePath).LastWriteTime).TotalHours.ToString('0.#', $inv)
+    $stateInfo = "Now: $($lines.Length) lines (cap $($script:CrewCaps['state.md'])), updated: $upd, last edit $hours h ago."
+  } else {
+    $stateInfo = 'state.md is missing: create it from templates/state.md of agent-crew.'
+  }
+  $arch = 'state-archive.md'
+  $existing = @(Get-ChildItem -LiteralPath $Team -Filter 'state-*.md' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+  if ($existing.Count -gt 0) { $arch = $existing[0].Name }
+  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply: (1) EDIT .claude/team/state.md, do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. $stateInfo (2) Sub-agents:"
+  $tail = " Prune flagged memories (keep reusable general rules, move per-task logs to an archive file in the same folder, fix stale or wrong facts and machine-specific absolute paths) yourself where you may write, else delegate; move idle agent-state files to agent-state/_archive/. Then tell the user ONE short line only, e.g. 'state updated'."
+  $flags = @()
+  foreach ($m in @(Get-AgentMemoryReport $Project)) {
+    $parts = @()
+    if ($m.Lines -gt $script:AgentMemoryMaxLines) { $parts += "$($m.Lines) lines" }
+    if ($m.Bytes -gt $script:AgentMemoryMaxBytes) { $parts += ('{0} KB' -f [Math]::Round($m.Bytes / 1024.0, 0)) }
+    if ($m.Stale -gt 0) { $parts += "$($m.Stale) dated >$($script:AgentMemoryStaleDays)d" }
+    if ($m.AbsPaths -gt 0) { $parts += "$($m.AbsPaths) abs paths" }
+    if ($parts.Count -gt 0) { $flags += ($m.Name + ': ' + ($parts -join ', ')) }
+  }
+  $idle = Get-IdleAgentStateFiles $Team
+  $budget = $script:StateUpkeepMaxChars - $head.Length - $tail.Length - 60
+  $mem = ''
+  if ($flags.Count -gt 0) {
+    $shown = @(); $used = 0
+    foreach ($f in $flags) {
+      if ($used + $f.Length + 2 -gt [int]($budget * 0.65) -and $shown.Count -gt 0) { break }
+      $shown += $f; $used += $f.Length + 2
+    }
+    $more = ''
+    if ($shown.Count -lt $flags.Count) { $more = " (+$($flags.Count - $shown.Count) more)" }
+    $mem = ' memories flagged: ' + ($shown -join '; ') + $more + '.'
+  } else {
+    $mem = ' no memory flagged.'
+  }
+  $st = " agent-state files: $($idle.Count)"
+  if ($idle.Idle.Count -gt 0) {
+    $names = @(); $used = 0; $left = $budget - $mem.Length
+    foreach ($n in $idle.Idle) {
+      if ($used + $n.Length + 2 -gt $left -and $names.Count -gt 0) { break }
+      $names += $n; $used += $n.Length + 2
+    }
+    $more = ''
+    if ($names.Count -lt $idle.Idle.Count) { $more = " (+$($idle.Idle.Count - $names.Count) more)" }
+    $st += ', idle over ' + $script:AgentStateIdleDays + ' d and not running: ' + ($names -join ', ') + $more
+  }
+  $st += '.'
+  $text = $head + $mem + $st + $tail
+  if ($text.Length -gt $script:StateUpkeepMaxChars) { $text = $text.Substring(0, $script:StateUpkeepMaxChars - 3) + '...' }
+  return $text
+}

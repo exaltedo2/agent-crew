@@ -725,6 +725,83 @@ try {
   $r = Start-Hook 'compact' $shj
   Check 'shared notes: ... also after a compaction' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'authoritative')) $r.Out
 
+  # state-upkeep (UserPromptSubmit): a reminder every N-th prompt of a session, with the flagged memories and state files.
+  $su = Join-Path $Work 'upkeepproj'
+  $suT = Join-Path $su '.claude/team'
+  New-Item -ItemType Directory -Force -Path (Join-Path $suT 'agent-state'), (Join-Path $su '.claude/agent-memory/big'), (Join-Path $su '.claude/agent-memory/small'), (Join-Path $su '.git') | Out-Null
+  $suState = Join-Path $suT 'state.md'
+  [System.IO.File]::WriteAllText($suState, "# Session state`n## Running agents`n- coder run999 doing x`nupdated: 2026-12-01`n")
+  (Get-Item -LiteralPath $suState).LastWriteTime = (Get-Date).AddHours(-30)
+  $suOld = (Get-Date).AddDays(-20).ToString('yyyy-MM-dd')
+  $bigLines = (1..70 | ForEach-Object { if ($_ -le 9) { "- note $_ from $suOld see C:\work\proj\file$_.txt" } else { "- general rule $_" } })
+  [System.IO.File]::WriteAllText((Join-Path $su '.claude/agent-memory/big/MEMORY.md'), (($bigLines -join "`n") + "`n"))
+  [System.IO.File]::WriteAllText((Join-Path $su '.claude/agent-memory/small/MEMORY.md'), "- one general rule, see https://example.com/a/b`n")
+  foreach ($n in 'coder-old111.md', 'coder-run999.md', 'coder-new222.md') { [System.IO.File]::WriteAllText((Join-Path $suT "agent-state/$n"), 'x') }
+  foreach ($n in 'coder-old111.md', 'coder-run999.md') { (Get-Item -LiteralPath (Join-Path $suT "agent-state/$n")).LastWriteTime = (Get-Date).AddDays(-3) }
+  $suj = ConvertTo-Slash $su
+  function Up-Hook([string]$sid, [string]$cwd = $suj) {
+    return Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"UserPromptSubmit","session_id":"' + $sid + '","prompt":"hi"}')
+  }
+  $quiet = $true
+  foreach ($i in 1..4) { $r = Up-Hook 's1'; if (($r.Exit -ne 0) -or ($r.Out.Trim() -ne '')) { $quiet = $false } }
+  Check 'state-upkeep: prompts 1-4 print nothing and exit 0' $quiet
+  $r = Up-Hook 's1'
+  $uj = $null; try { $uj = $r.Out | ConvertFrom-Json } catch { }
+  $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
+  Check 'state-upkeep: prompt 5 prints valid UserPromptSubmit JSON' (($r.Exit -eq 0) -and $uj -and ($uj.hookSpecificOutput.hookEventName -eq 'UserPromptSubmit') -and ($uc.Length -gt 100)) $r.Out
+  Check 'state-upkeep: text stays under 1200 characters and is pure ASCII JSON' (($uc.Length -le 1200) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) "$($uc.Length)"
+  Check 'state-upkeep: names state.md, its line count against the cap, updated value and hours since the edit' (($uc -match 'EDIT \.claude/team/state\.md') -and ($uc -match 'Now: 4 lines \(cap 50\), updated: 2026-12-01, last edit 30 h ago')) $uc
+  Check 'state-upkeep: flags the oversize memory with old dates and absolute paths, not the small one' (($uc -match 'big: 70 lines, 9 dated >14d, 9 abs paths') -and ($uc -notmatch 'small')) $uc
+  Check 'state-upkeep: lists the idle agent-state file, not the running or the fresh one' (($uc -match 'agent-state files: 3') -and ($uc -match 'coder-old111\.md') -and ($uc -notmatch 'coder-run999') -and ($uc -notmatch 'coder-new222')) $uc
+  Check 'state-upkeep: asks for one short line to the user' ($uc -match 'ONE short line') $uc
+  Check 'state-upkeep: counter file written and gitignored' ((Test-Path -LiteralPath (Join-Path $suT '.state-upkeep.json')) -and ((Get-Content -Raw (Join-Path $su '.gitignore')) -match '(?m)^\.claude/team/\.state-upkeep\.json\r?$'))
+  $quiet = $true
+  foreach ($i in 6..9) { $r = Up-Hook 's1'; if ($r.Out.Trim() -ne '') { $quiet = $false } }
+  $r = Up-Hook 's1'
+  Check 'state-upkeep: silent on prompts 6-9, again on prompt 10' ($quiet -and ($r.Out -match 'UserPromptSubmit'))
+  $r = Up-Hook 's2'
+  Check 'state-upkeep: another session has its own counter' ($r.Out.Trim() -eq '')
+  # at most 20 sessions are kept (the newest)
+  $many = [ordered]@{}
+  foreach ($i in 1..25) { $many["old$i"] = [ordered]@{ n = 1; t = ('2026-01-{0:00}T00:00:00Z' -f $i) } }
+  [System.IO.File]::WriteAllText((Join-Path $suT '.state-upkeep.json'), ([ordered]@{ sessions = $many } | ConvertTo-Json -Depth 4))
+  $r = Up-Hook 'fresh'
+  $kept = @((Get-Content -Raw (Join-Path $suT '.state-upkeep.json') | ConvertFrom-Json).sessions.PSObject.Properties)
+  Check 'state-upkeep: keeps at most 20 sessions, the newest, including the current one' (($kept.Count -eq 20) -and (@($kept | Where-Object { $_.Name -eq 'fresh' }).Count -eq 1) -and (@($kept | Where-Object { $_.Name -eq 'old1' }).Count -eq 0) -and (@($kept | Where-Object { $_.Name -eq 'old25' }).Count -eq 1))
+  # session.json state_upkeep_every: 2 = every second prompt, 0 = off, junk = default 5
+  [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": 2 }')
+  $r1 = Up-Hook 'e2'; $r2 = Up-Hook 'e2'
+  Check 'state-upkeep: state_upkeep_every 2 reminds on the second prompt' (($r1.Out.Trim() -eq '') -and ($r2.Out -match 'every 2'))
+  [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": 0 }')
+  $r = Up-Hook 'e0'; $r = Up-Hook 'e0'
+  Check 'state-upkeep: state_upkeep_every 0 switches it off' ($r.Out.Trim() -eq '')
+  [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": "often" }')
+  $r1 = Up-Hook 'ej'; $r2 = Up-Hook 'ej'
+  Check 'state-upkeep: an unusable state_upkeep_every falls back to 5' (($r1.Out.Trim() -eq '') -and ($r2.Out.Trim() -eq ''))
+  Remove-Item -LiteralPath (Join-Path $suT 'session.json')
+  $r = Up-Hook 'x' (ConvertTo-Slash $Work)
+  Check 'state-upkeep without .claude/team is silent' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq ''))
+  $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() 'not json'
+  Check 'state-upkeep: garbage on stdin fails open' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq ''))
+  # many flagged items: the text still fits
+  foreach ($i in 1..30) { $d = Join-Path $su ".claude/agent-memory/agent-with-a-long-name-$i"; New-Item -ItemType Directory -Force -Path $d | Out-Null; [System.IO.File]::WriteAllText((Join-Path $d 'MEMORY.md'), (($bigLines -join "`n") + "`n")) }
+  foreach ($i in 1..30) { $f = Join-Path $suT "agent-state/coder-idle-agent-$i.md"; [System.IO.File]::WriteAllText($f, 'x'); (Get-Item -LiteralPath $f).LastWriteTime = (Get-Date).AddDays(-3) }
+  $r1 = Up-Hook 'many'; $r2 = Up-Hook 'many'; $r3 = Up-Hook 'many'; $r4 = Up-Hook 'many'; $r5 = Up-Hook 'many'
+  $uj = $null; try { $uj = $r5.Out | ConvertFrom-Json } catch { }
+  $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
+  Check 'state-upkeep: dozens of flagged items are cut to "+N more" and the text stays under 1200 characters' (($uc.Length -gt 0) -and ($uc.Length -le 1200) -and ($uc -match '\+\d+ more') -and ($uc -match 'ONE short line')) "$($uc.Length)"
+  [System.IO.File]::WriteAllText((Join-Path $suT 'state-history.md'), "old lines`n")
+  $r1 = Up-Hook 'arch'; $r2 = Up-Hook 'arch'; $r3 = Up-Hook 'arch'; $r4 = Up-Hook 'arch'; $r5 = Up-Hook 'arch'
+  Check 'state-upkeep: an existing state-*.md next to state.md is named as the archive' ($r5.Out -match '\(state-history\.md\)') $r5.Out
+  # check-team warns about memories over the caps
+  $ctm = Join-Path $Work 'ctmem'
+  Copy-Item -LiteralPath (Join-Path $Fixtures 'team-ok') -Destination $ctm -Recurse
+  New-Item -ItemType Directory -Force -Path (Join-Path $ctm '.claude/agent-memory/big'), (Join-Path $ctm '.claude/agent-memory/small') | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $ctm '.claude/agent-memory/big/MEMORY.md'), (($bigLines -join "`n") + "`n"))
+  [System.IO.File]::WriteAllText((Join-Path $ctm '.claude/agent-memory/small/MEMORY.md'), "- rule`n")
+  $r = Invoke-Check @('-Project', $ctm)
+  Check 'check-team: warns about an agent memory over 60 lines, not about a small one' (($r.Exit -eq 0) -and ($r.Out -match 'WARN: agent memory big: 70 lines') -and ($r.Out -notmatch 'agent memory small')) $r.Out
+
   # session-start applies .claude/team/session.json to the project settings.local.json (user dirs are faked).
   $cwp = Join-Path $Work 'cwhook'
   $cwFake = Join-Path $Work 'cwhookhome'
@@ -1143,7 +1220,7 @@ try {
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
   Check 'settings: own keys kept' (($s.model -eq 'opus') -and ($s.other.keep -eq 'me'))
   Check 'settings: user hook kept' (@($s.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Bash' -and $_.hooks[0].command -eq 'echo mine' }).Count -eq 1)
-  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PostToolUse', 'check-caps'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'))) {
+  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PostToolUse', 'check-caps'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'))) {
     $n = @(@($s.hooks.($hk[0])) | ForEach-Object { @($_.hooks) } | Where-Object { $_.command -match [regex]::Escape("$home1" + [char]92 + 'agent-crew') -and $_.command -match [regex]::Escape($hk[1] + '.ps1') }).Count
     Check "settings: exactly one $($hk[0]) entry for $($hk[1])" ($n -eq 1) "found $n"
   }

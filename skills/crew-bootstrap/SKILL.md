@@ -112,6 +112,7 @@ paths to put them in place on a branch with a pull request (`PROJECT.md` is comm
 .claude/team/compact_log.md
 .claude/team/session.json
 .claude/team/.last-retro
+.claude/team/.state-upkeep.json
 ```
 
 Copy each chosen catalog agent unchanged from `$CREW/catalog/<name>.md` to the project's

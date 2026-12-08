@@ -98,6 +98,7 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
     not benchmarked).
 17. **Every capped file has a cap and a hook that warns.** Why: `routing.md` 150, `roster.md` 80
     and `state.md` 50 lines keep them cheap to read at every session start.
+17a. **The lead keeps `state.md` and the sub-agents' memories and state files tidy on a fixed cadence (state-upkeep hook), not only at retro.** Why: between retros they only grow, and each is re-read at every start or after a compaction.
 18. **Few agents with one-line descriptions: at most 7 active; hire on evidence, retire on
     disuse.** Why: every agent description is loaded into the lead's context, and more roles
     means more routing mistakes. Hire when the same 300+ words were pasted into 3+ briefs or a

@@ -4,6 +4,23 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 0.8.0 - 2026-12-08
+
+- **New hook `state-upkeep`** (UserPromptSubmit, fires in the main session, so for the lead only). It counts the
+  prompts of each session in `.claude/team/.state-upkeep.json` (gitignored, newest 20 sessions; `crew-bootstrap`
+  adds the line to the project's `.gitignore`, and the hook adds it to a git project when it first writes the file)
+  and every 5th prompt (`state_upkeep_every` in `.claude/team/session.json`, `0` = off) adds a reminder of under
+  about 1200 characters. The lead is to tidy `state.md` by editing it, not appending (archive finished lines,
+  refresh stale ones, merge duplicates, add new decisions and requests, refresh `updated:`); it is told the line
+  count against the cap, the `updated:` value and the hours since the last edit, and gets only the flagged
+  sub-agent items: `.claude/agent-memory/*/MEMORY.md` over 60 lines or 12 KB, with dated lines older than 14 days
+  or machine-specific absolute paths, and `.claude/team/agent-state/*.md` files older than a day whose agent is not
+  in `state.md` (to move to `agent-state/_archive/`). Then one short line to the user. Costs one `powershell.exe`
+  start per prompt.
+- `check-team` warns about agent memories over 60 lines or 12 KB.
+- `docs/RULES.md` 17a; `lead.md` "Keeping state" mentions the reminder.
+- Update: `install.ps1 -Update` (adds the hook entry to `settings.json`), then restart Claude Code.
+
 ## 0.7.0 - 2026-12-05
 
 - **Shared notes.** Knowledge several agents need lives once in `.claude/team/shared/<topic>.md` (front matter
