@@ -30,12 +30,12 @@
   Agent memories (.claude/agent-memory/*/MEMORY.md): warns when one has over 60 lines or 12 KB.
 
 .PARAMETER Project     Project folder (default: current folder).
-.PARAMETER ClaudeHome  User-level Claude folder (default: $HOME\.claude).
+.PARAMETER ClaudeHome  User-level Claude folder (default: $env:CLAUDE_CONFIG_DIR when set, else $HOME\.claude).
 #>
 [CmdletBinding()]
 param(
   [string]$Project = (Get-Location).Path,
-  [string]$ClaudeHome = (Join-Path $HOME '.claude')
+  [string]$ClaudeHome = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' })
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Join-Path (Split-Path -Parent $PSScriptRoot) 'hooks') 'crew-common.ps1')
@@ -56,25 +56,33 @@ foreach ($v in @(Get-CapViolations $team)) { $problems.Add("over cap: $v") }
 $active = New-Object System.Collections.Generic.List[string]
 $trialAgents = New-Object System.Collections.Generic.List[string]
 $trialSince = @{}
+$trialUserApproved = New-Object System.Collections.Generic.List[string]
 $trialFileWarn = New-Object System.Collections.Generic.List[string]
 $badStatus = New-Object System.Collections.Generic.List[string]
 $statusCol = -1
 $sinceCol = -1
+$evidenceCol = -1
 $rosterPath = Join-Path $team 'roster.md'
+$rosterNoActive = $false
 if (Test-Path -LiteralPath $rosterPath -PathType Leaf) {
-  $inActive = $false
-  foreach ($line in [System.IO.File]::ReadAllLines($rosterPath)) {
+  $rosterLines = [System.IO.File]::ReadAllLines($rosterPath)
+  # The agents are the table under "## Active". A roster without that heading (hand-edited) is a problem, but its
+  # table before the first "##" heading is still read, so the other checks keep working instead of seeing 0 agents.
+  $rosterNoActive = -not (@($rosterLines | Where-Object { $_ -match '^##\s+Active\s*$' }).Count -gt 0)
+  $inActive = $rosterNoActive
+  foreach ($line in $rosterLines) {
     if ($line -match '^##\s+(.+?)\s*$') { $inActive = ($Matches[1] -ieq 'Active'); continue }
     if (-not $inActive) { continue }
     if ($line -notmatch '^\s*\|') { continue }
     $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
     if ($cells.Count -eq 0) { continue }
     $first = $cells[0].Trim('`')
-    if ($first -ieq 'Name') {
-      $statusCol = -1; $sinceCol = -1
+    if ($first -ieq 'Name' -or $first -ieq 'Agent') {
+      $statusCol = -1; $sinceCol = -1; $evidenceCol = -1
       for ($c = 0; $c -lt $cells.Count; $c++) {
         if ($cells[$c] -ieq 'Status') { $statusCol = $c }
         if ($cells[$c] -ieq 'Since') { $sinceCol = $c }
+        if ($cells[$c] -ieq 'Evidence') { $evidenceCol = $c }
       }
       continue
     }
@@ -85,10 +93,17 @@ if (Test-Path -LiteralPath $rosterPath -PathType Leaf) {
       if ($st -eq 'trial') {
         $trialAgents.Add($first)
         $trialSince[$first] = if ($sinceCol -ge 0 -and $cells.Count -gt $sinceCol) { $cells[$sinceCol].Trim('`') } else { '' }
+        # The model/effort guardrail is for hires the lead made itself; a trial the user approved may use what they chose.
+        if ($evidenceCol -ge 0 -and $cells.Count -gt $evidenceCol -and $cells[$evidenceCol].Trim('`') -match '(?i)^user-approved') { $trialUserApproved.Add($first) }
       }
       elseif ($st -ne 'kept') { $badStatus.Add("$first ($($cells[$statusCol]))") }
     }
   }
+}
+if ($rosterNoActive) {
+  $problems.Add("roster.md has no '## Active' heading: put the table of active agents under it (read the table before the first '##' heading for now: $($active.Count) agents).")
+} elseif ((Test-Path -LiteralPath $rosterPath -PathType Leaf) -and $active.Count -eq 0) {
+  $problems.Add("roster.md '## Active' has no agent rows: at least the lead belongs there.")
 }
 if ($active.Count -gt $script:CrewMaxActiveAgents) {
   $problems.Add("$($active.Count) active agents in roster.md (maximum $($script:CrewMaxActiveAgents))")
@@ -118,7 +133,7 @@ foreach ($agent in $active) {
   $value = ($lines[$descIndex] -replace '^description:\s*', '').Trim()
   if ($value -eq '' -or $value -match '^[|>][+-]?$') { $problems.Add("agent '$agent': description must be one line of text"); continue }
   if ($descIndex + 1 -lt $end -and $lines[$descIndex + 1] -match '^\s+\S') { $problems.Add("agent '$agent': description spans several lines") }
-  if ($trialAgents -contains $agent) {
+  if (($trialAgents -contains $agent) -and -not ($trialUserApproved -contains $agent)) {
     for ($i = 1; $i -lt $end; $i++) {
       if ($lines[$i] -match '^model:\s*(.*?)\s*$') {
         $mv = $Matches[1].Trim('"', "'").Trim()
@@ -308,7 +323,7 @@ if ($cwSession.Exists) {
   if ($cwSession.Problem) {
     $warnings.Add("session.json is unusable ($($cwSession.Problem)): the hook leaves autoCompactWindow untouched. Expected {`"lead_compact_window`": 200000, `"reason`": `"...`", `"updated`": `"...`"} with a whole number of tokens.")
   } else {
-    if ($cwSession.Clamped) { $warnings.Add("session.json lead_compact_window $($cwSession.Requested) is outside $($script:CompactMin)-$($script:CompactMax); the hook uses $($cwSession.Value).") }
+    if ($cwSession.Clamped) { $warnings.Add("session.json lead_compact_window $($cwSession.Requested) is below the minimum $($script:CompactMin); the hook uses $($cwSession.Value).") }
     $cwLocalFile = Join-Path $Project '.claude/settings.local.json'
     $cwProjFile = Join-Path $Project '.claude/settings.json'
     $cwLocal = Read-JsonFile $cwLocalFile
@@ -355,7 +370,7 @@ foreach ($f in @((Join-Path $ClaudeHome 'settings.json'), (Join-Path $Project '.
 $acw = Get-AgentCompactWindows $team
 foreach ($p in $acw.Problems) { $warnings.Add("session.json: $p; the hook ignores that entry.") }
 foreach ($e in $acw.Entries) {
-  if ($e.Clamped) { $warnings.Add("session.json agent_compact_windows.$($e.Name) $($e.Requested) is outside $($script:AgentCompactMin)-$($script:AgentCompactMax); the hook uses $($e.Value).") }
+  if ($e.Clamped) { $warnings.Add("session.json agent_compact_windows.$($e.Name) $($e.Requested) is below the minimum $($script:AgentCompactMin); the hook uses $($e.Value).") }
   $af = Join-Path $Project ".claude/agents/$($e.Name).md"
   if (-not (Test-Path -LiteralPath $af -PathType Leaf)) {
     $warnings.Add("session.json agent_compact_windows names '$($e.Name)' but the project has no .claude/agents/$($e.Name).md; the shipped default stays.")

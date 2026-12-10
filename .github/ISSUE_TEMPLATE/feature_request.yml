@@ -1,0 +1,20 @@
+name: Idea, new role or field report
+description: Propose a change, a new catalog agent, or share numbers from real use.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does it solve?
+      description: The situation and what goes wrong or costs too much today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Ledger shares, how often it happened, what you tried. Generic descriptions only, no private project content.

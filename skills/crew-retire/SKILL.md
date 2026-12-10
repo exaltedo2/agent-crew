@@ -15,7 +15,7 @@ Deleting the agent file asks in both modes (deleting files always needs consent)
 ## When to retire
 
 - the agent had **0 spawns in the last 5 merged features or pull requests** (check with
-  `scripts/ledger.ps1` and `git log`); count only features merged **after its hire date** (`Since`), and at
+  `$CREW/scripts/ledger.ps1`, where `$CREW` is `$CLAUDE_CONFIG_DIR/agent-crew` or else `~/.claude/agent-crew`, and `git log`); count only features merged **after its hire date** (`Since`), and at
   least 5 of them; or
 - another agent already does the same job (redundant); or
 - a `trial` agent was judged after 3 uses, or at the age limit (fewer than 3 uses after 5 merged features

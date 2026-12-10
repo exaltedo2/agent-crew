@@ -5,7 +5,10 @@ description: Periodic retrospective of the agent team. Measures real token cost 
 
 # crew-retro
 
-Run by the lead. `$CREW` is `~/.claude/agent-crew` (Windows: `$HOME\.claude\agent-crew`).
+Run by the lead. `$CREW` is the `agent-crew` folder of the Claude config folder: `$CLAUDE_CONFIG_DIR/agent-crew` when that
+variable is set, else `~/.claude/agent-crew`. In PowerShell:
+`$CREW = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\agent-crew" } else { "$HOME\.claude\agent-crew" }`.
+`~/.claude` below means that same config folder.
 Edit only `.claude/team/` files other than `PROJECT.md` yourself; a change to `PROJECT.md` (or any
 project file) is a `coder` job. Be short: this is housekeeping, not a report.
 
@@ -15,7 +18,7 @@ Run the ledger for the period since the last retro (read `last_retro` in `roster
 it says `never`, use the whole history):
 
 ```
-powershell -NoProfile -File "$HOME\.claude\agent-crew\scripts\ledger.ps1" -Project . -Since <date> -Format md
+powershell -NoProfile -File "$CREW\scripts\ledger.ps1" -Project . -Since <date> -Format md
 ```
 
 Add `-Alias old=new` for agents that were renamed. The ledger gives, per agent type, model
@@ -23,21 +26,22 @@ and effort, the spawn counts and the **share of usage** (each row's cost weighte
 price, divided by the total; this is what matters under subscription limits). Report shares
 by default. Add `-Mode cost` and report dollars only if PROJECT.md or USER.md says the user
 pays per token. A warning "unknown model family" means a model the price file does not know:
-tell the user to add its family to `~/.claude/team/prices.local.json` (README, Models). Remember: `subagent_tokens` in notifications is a
+tell the user to add its family to `~/.claude/team/prices.local.json` (docs/models-and-cost.md). Remember: `subagent_tokens` in notifications is a
 context size, not spend; only the ledger is spend.
 
 Also read the lead's own rows (main session, not subagents) in the ledger output or the session
 transcript usage: the typical context size per turn and how often it was compacted. Report both in
 one line. If the evidence says the window is wrong (contexts stay far below it and never compact:
-lower it; compacted several times in a short span and lost state: raise it; stay within
-100000-400000), edit `.claude/team/session.json` yourself (`lead_compact_window`, `reason`, `updated`)
+lower it; compacted several times in a short span and lost state: raise it; at least 100000, no upper
+bound; keep a value the user asked for unless they agree to change it), edit `.claude/team/session.json` yourself (`lead_compact_window`, `reason`, `updated`)
 and tell the user in one line. No pull request and no approval: the session-start hook copies the
-value into `.claude/settings.local.json` at the next session start. If the user set their own value
-(env var, `/autocompact`, user settings) the hook leaves it alone; `check-team` says which wins.
+value into `.claude/settings.local.json` at the next session start. That project value beats a top-level
+`autoCompactWindow` in the user's own `settings.json`; only an env var, `/autocompact` (`modelSettings`) or
+managed settings beat it, and then the hook leaves settings alone. `check-team` says which value wins.
 
 Subagents too: run `$CREW/scripts/agent-context.ps1 -Last 30` and report agents that auto-compacted mid-task
 (raise that agent's window) or always finished far below it (lower it). Change project agents through
-`agent_compact_windows` in `session.json` (same rules, 100000-1000000); for a shipped agent propose a pull request.
+`agent_compact_windows` in `session.json` (same rules: at least 100000, no upper bound); for a shipped agent propose a pull request.
 
 Process audit: if `optimizer` is on the roster and its newest report
 (`.claude/team/reports/*-optimizer.md`) is older than this retro period or ~5 merged features, run it now

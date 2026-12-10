@@ -5,9 +5,11 @@ description: Sets up the agent team in a project that has no .claude/team folder
 
 # crew-bootstrap
 
-Run by the lead, once per project. Crew files live in `~/.claude/agent-crew/` (called
-`$CREW` below; on Windows `$HOME\.claude\agent-crew`): `templates/`, `catalog/`, `scripts/`,
-`VERSION`. If `$CREW` does not exist, tell the user to run the agent-crew installer and stop.
+Run by the lead, once per project. `$CREW` is the `agent-crew` folder of the Claude config folder: `$CLAUDE_CONFIG_DIR/agent-crew` when that
+variable is set, else `~/.claude/agent-crew`. In PowerShell:
+`$CREW = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\agent-crew" } else { "$HOME\.claude\agent-crew" }`.
+`~/.claude` below means that same config folder.
+It holds `templates/`, `catalog/`, `scripts/`, `VERSION`. If `$CREW` does not exist, tell the user to run the agent-crew installer and stop.
 
 Bootstrap is **interactive**: Claude Code treats writes under `.claude/` as sensitive, so
 the user must approve the first writes to `.claude/team/` (a headless run with `-p` and
@@ -66,9 +68,11 @@ every role in it starts as `kept` (the `trial` status is for later hires by `cre
 
 The lead writes the files that are its own (a hook blocks the file-edit tools elsewhere):
 - `session.json` from `$CREW/templates/session.json`: the lead's own compact window. Pick `lead_compact_window`
-  (tokens) from the project and give a one-line `reason`; these are guesses: small repo and short tasks
-  150000, typical 200000, large repo with long design discussions 250000; never above 400000 (clamped
-  to 100000-400000). The lead changes it later itself (`crew-retro`). Mention it is a guess.
+  (tokens) from the project and give a one-line `reason`. Recommended start: 250000-400000 (smaller repo and
+  short tasks 250000, typical 300000, large repo with long design discussions 400000). There is no upper bound:
+  if the user wants the model's full window, write 1000000 (compaction only when the context is full; every turn
+  re-reads the whole context, so it costs more). Minimum 100000. The lead changes it later itself (`crew-retro`)
+  or when the user asks. In the final report name the value and say the user can ask for another (e.g. 1M).
 - `routing.md` from `$CREW/templates/routing.md`; delete table rows for agents that are not in the roster.
 - `roster.md` from the template: only the agents of the roster, all with status `kept`, `Since` `-` and Evidence `user-approved`.
 - `state.md` from the template, with the Goal filled and `updated:` set to the current time.
@@ -113,6 +117,7 @@ paths to put them in place on a branch with a pull request (`PROJECT.md` is comm
 .claude/team/session.json
 .claude/team/.last-retro
 .claude/team/.state-upkeep.json
+.claude/team/agent-state/
 ```
 
 Copy each chosen catalog agent unchanged from `$CREW/catalog/<name>.md` to the project's
@@ -120,7 +125,7 @@ Copy each chosen catalog agent unchanged from `$CREW/catalog/<name>.md` to the p
 
 ## 5. Check and report
 
-After the coder job is done, run `powershell -NoProfile -File "$HOME\.claude\agent-crew\scripts\check-team.ps1" -Project .`
+After the coder job is done, run `powershell -NoProfile -File "$CREW\scripts\check-team.ps1" -Project .`
 (on a machine without PowerShell skip it and say so). Fix what it reports.
 
 The new agents and skills load only when a session starts: tell the user to restart the

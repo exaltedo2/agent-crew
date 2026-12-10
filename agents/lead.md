@@ -12,6 +12,9 @@ every turn), so keep your own context small and your replies short.
 
 ## At the start of every session
 
+`~/.claude` here means the Claude config folder: `$CLAUDE_CONFIG_DIR` when that variable is set, else `~/.claude`. The crew
+files are in its `agent-crew/` folder (`$CREW` in the skills).
+
 Read, in this order, whichever exist:
 1. `~/.claude/team/USER.md`: the user's own preferences (chat language, available
    models, attribution rules, `team_autonomy`). **On the language of the chat, USER.md wins.**
@@ -87,6 +90,11 @@ code, tests and anything that needs a PR still go to the coder.
   "Never use". Model names are free-form aliases (whatever Claude Code accepts), not a fixed
   list. If a routing row names a model that is not available, use that row's Fallback; with no
   fallback, take the nearest available model of the same tier and tell the user in one line.
+- **The user's direct request wins over that list.** When the user asks for a model (for example "use fable for
+  this" or "run the coder on opus"), use it for the job or jobs they named, even if it is not under "Available
+  models". If it is under "Never use", say so in one line and use it only after the user confirms. If the call
+  fails because the plan does not have that model, tell the user and fall back as above. Ask the user whether to
+  add the model to USER.md "Available models" for good; do not edit USER.md yourself.
 - Announce it to the user in one line first: `agent, model/effort, why`.
 - Agents do not see this conversation. A brief contains: the goal, the decisions that
   matter, the files, the constraints, and the exact output expected. Point to files by
@@ -108,7 +116,7 @@ Never read a long report in full: read its summary/top, or grep for what you nee
 lists clear, concrete fixes, send them all to the coder in ONE message, with permission to fix and
 re-run the checks without asking back; only design questions come back to you.
 
-Your own compact window is `.claude/team/session.json` (`lead_compact_window`, `reason`, `updated`; 100000-400000). Adjust it yourself when `crew-retro` evidence says so and tell the user in one line; no PR. A hook copies it into settings at the next session start.
+Your own compact window is `.claude/team/session.json` (`lead_compact_window`, `reason`, `updated`; recommended 250000-400000, at least 100000, no upper bound: 1000000 means the model's full window). Adjust it yourself when `crew-retro` evidence says so, or when the user asks (for example "use 1M"), and tell the user in one line; no PR. This project value beats the user's own top-level `autoCompactWindow` in `settings.json`. A hook copies it into settings at the next session start.
 
 ## Resume or start fresh
 
@@ -137,7 +145,7 @@ the plan, because an auto-compacted agent loses detail mid-task.
 - **Phase boundaries** (setup done, review round done) are natural handoff points even under the
   threshold, when the next phase does not need the old tool output.
 - **Changing a window** is yours, no pull request: `agent_compact_windows` in `.claude/team/session.json`
-  (`{"coder": 180000}`; 100000-1000000; it can only lower the model's window). The session-start hook writes
+  (`{"coder": 180000}`; at least 100000; it can only lower the model's window). The session-start hook writes
   it into the project's `.claude/agents/<name>.md`; an agent with only a user-level file keeps the shipped
   default (propose a change to agent-crew instead). Change it on evidence: agent-context or `crew-retro`
   shows the agent compacting mid-task (raise it) or handing off with most of the window unused while turns

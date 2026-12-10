@@ -60,7 +60,7 @@ function Invoke-Check([string[]]$Arguments) {
 function ConvertTo-Slash([string]$p) { return $p.Replace('\', '/') }
 
 # Hermetic: the developer's own settings must not leak into check-team's output.
-$envNames = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+$envNames = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_CONFIG_DIR'
 $savedEnv = @{}; foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
 try {
   # ------------------------------------------------------------------ ledger
@@ -164,6 +164,12 @@ try {
   Check '... reports the multi-line description' ($r.Out -match "'tester': description")
   $r = Invoke-Check @('-Project', (Join-Path $Work 'empty'))
   Check 'no .claude/team fails' ($r.Exit -eq 1)
+  # A hand-edited roster without the "## Active" heading must not pass as "0 active agents".
+  $noAct = Join-Path $Work 'noactive'
+  Copy-Item -Recurse $ok $noAct
+  [System.IO.File]::WriteAllText((Join-Path $noAct '.claude\team\roster.md'), "# roster`n`nlast_retro: never`n`n| Agent | Status | Since | Uses |`n|---|---|---|---|`n| lead | kept | - | - |`n| coder | trial | 2026-01-01 | 0 |`n| scout | trial | 01-02 | 0 |`n`n## Retired`n- old-agent`n")
+  $r = Invoke-Check @('-Project', $noAct, '-ClaudeHome', (Join-Path $noAct 'claude-home'))
+  Check 'a roster without ## Active fails and still reads its table' (($r.Exit -eq 1) -and ($r.Out -match "no '## Active' heading") -and ($r.Out -match '3 agents') -and ($r.Out -match "2 agents are 'trial'") -and ($r.Out -match "'scout' has no valid Since")) $r.Out
   # The lead needs Skill in its tools list; the shipped lead.md has it.
   $leadTools = (Get-Content (Join-Path $Root 'agents\lead.md') | Where-Object { $_ -match '^tools:' } | Select-Object -First 1)
   Check 'shipped lead.md allows the Skill tool' ($leadTools -match '\bSkill\b')
@@ -314,9 +320,12 @@ try {
   [System.IO.File]::WriteAllText($sj, '{ "lead_compact_window": "big" }')
   $r1 = Invoke-Check @('-Project', $cw, '-ClaudeHome', $cwHome)
   Check 'check-team: an invalid session.json warns' (($r1.Exit -eq 0) -and ($r1.Out -match 'WARN: session\.json is unusable')) $r1.Out
-  [System.IO.File]::WriteAllText($sj, '{ "lead_compact_window": 900000 }')
+  [System.IO.File]::WriteAllText($sj, '{ "lead_compact_window": 1000000 }')
   $r1 = Invoke-Check @('-Project', $cw, '-ClaudeHome', (Join-Path $Work 'no-such-home'))
-  Check 'check-team: an out-of-range session.json value is reported as clamped' (($r1.Out -match 'outside 100000-400000; the hook uses 400000')) $r1.Out
+  Check 'check-team: a 1M lead window is accepted (no upper bound)' (($r1.Out -notmatch 'below the minimum') -and ($r1.Out -match '1000000')) $r1.Out
+  [System.IO.File]::WriteAllText($sj, '{ "lead_compact_window": 50000 }')
+  $r1 = Invoke-Check @('-Project', $cw, '-ClaudeHome', (Join-Path $Work 'no-such-home'))
+  Check 'check-team: a lead window below the minimum is reported' (($r1.Out -match 'below the minimum 100000; the hook uses 100000')) $r1.Out
 
   # ram-guard.json is validated when present: a bad project file fails, a bad user file only warns.
   $rg = Join-Path $Work 'ramcfg'
@@ -376,6 +385,11 @@ try {
   [System.IO.File]::WriteAllText($auScout, ($auScoutOrig -replace 'model: sonnet', "model: opus`neffort: high"))
   $r = Invoke-Check $auArgs
   Check 'check-team: a trial agent file with model opus and effort high warns twice' (($r.Exit -eq 0) -and ($r.Out -match "WARN: trial agent 'scout' .*sets model 'opus'") -and ($r.Out -match "WARN: trial agent 'scout' .*sets effort 'high'")) $r.Out
+  $trialRoster = [System.IO.File]::ReadAllText($auRoster)
+  [System.IO.File]::WriteAllText($auRoster, ($trialRoster -replace '(?m)^(\| scout \|[^|]*\|)[^|]*\|', '$1 user-approved (asked for opus) |'))
+  $r = Invoke-Check $auArgs
+  Check 'check-team: a user-approved trial agent may set opus / high' (($r.Exit -eq 0) -and ($r.Out -notmatch 'sets model|sets effort')) $r.Out
+  [System.IO.File]::WriteAllText($auRoster, $trialRoster)
   [System.IO.File]::WriteAllText($auScout, ($auScoutOrig -replace 'model: sonnet', "model: sonnet`neffort: medium"))
   $r = Invoke-Check $auArgs
   Check 'check-team: a trial agent file with sonnet / medium does not warn' (($r.Exit -eq 0) -and ($r.Out -notmatch 'sets model|sets effort')) $r.Out
@@ -830,7 +844,11 @@ try {
     [System.IO.File]::WriteAllText($cwSj, '{ "lead_compact_window": 50000 }')
     $r = Start-Hook 'startup' (ConvertTo-Slash $cwp)
     $v = (Get-Content -Raw -LiteralPath $cwSet | ConvertFrom-Json)
-    Check 'compact window: clamps to the minimum and says so' (($v.autoCompactWindow -eq 100000) -and ($r.Out -match 'clamped')) $r.Out
+    Check 'compact window: clamps to the minimum and says so' (($v.autoCompactWindow -eq 100000) -and ($r.Out -match 'raised to the minimum')) $r.Out
+    [System.IO.File]::WriteAllText($cwSj, '{ "lead_compact_window": 1000000 }')
+    $r = Start-Hook 'startup' (ConvertTo-Slash $cwp)
+    $v = (Get-Content -Raw -LiteralPath $cwSet | ConvertFrom-Json)
+    Check 'compact window: 1000000 is written as is (no upper bound)' (($v.autoCompactWindow -eq 1000000) -and ($r.Out -notmatch 'minimum')) $r.Out
     [System.IO.File]::WriteAllText($cwSj, '{ "lead_compact_window": 220000 }')
     [System.IO.File]::WriteAllText($cwSet, '{ not json')
     $r = Start-Hook 'startup' (ConvertTo-Slash $cwp)
@@ -930,12 +948,12 @@ try {
     Start-Sleep -Milliseconds 1100
     $r = Start-Hook 'resume' (ConvertTo-Slash $acp)
     Check 'agent windows: unchanged values are not rewritten or reported again' ((-not ($r.Out -match 'subagent compact windows set')) -and ((Get-Item -LiteralPath $acA).LastWriteTimeUtc -eq $stampA)) $r.Out
-    [System.IO.File]::WriteAllText($acSj, '{ "lead_compact_window": 200000, "agent_compact_windows": { "worker": 2000000, "helper": "big", "../x": 150000 } }')
+    [System.IO.File]::WriteAllText($acSj, '{ "lead_compact_window": 200000, "agent_compact_windows": { "worker": 50000, "helper": "big", "../x": 150000 } }')
     $r = Start-Hook 'startup' (ConvertTo-Slash $acp)
-    Check 'agent windows: clamps to 1000000, rejects non-numbers and bad names' (([System.IO.File]::ReadAllText($acA, $utf8) -match 'autoCompactWindow: 1000000') -and ($r.Out -match 'clamped') -and ($r.Out -match 'helper must be a number') -and ($r.Out -match 'not valid') -and ([System.IO.File]::ReadAllText($acB, $utf8) -match 'autoCompactWindow: 120000')) $r.Out
+    Check 'agent windows: raises to the minimum, rejects non-numbers and bad names' (([System.IO.File]::ReadAllText($acA, $utf8) -match 'autoCompactWindow: 100000') -and ($r.Out -match 'raised to the minimum') -and ($r.Out -match 'helper must be a number') -and ($r.Out -match 'not valid') -and ([System.IO.File]::ReadAllText($acB, $utf8) -match 'autoCompactWindow: 120000')) $r.Out
     [System.IO.File]::WriteAllText($acSj, '{ "lead_compact_window": 200000, "agent_compact_windows": { "worker": 160000 } }')
     $c = Invoke-Check @('-Project', $acp)
-    Check 'agent windows: check-team reports a project file that is not yet synced' ($c.Out -match 'worker 160000 but \.claude/agents/worker\.md has 1000000') $c.Out
+    Check 'agent windows: check-team reports a project file that is not yet synced' ($c.Out -match 'worker 160000 but \.claude/agents/worker\.md has 100000') $c.Out
     $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = '150000'
     $r = Start-Hook 'startup' (ConvertTo-Slash $acp)
     Remove-Item Env:\CLAUDE_CODE_AUTO_COMPACT_WINDOW
@@ -1197,6 +1215,26 @@ try {
   Check 'agent-context: a project without transcripts says so and exits 0' (($r.Exit -eq 0) -and ($r.Out -match 'no transcripts')) $r.Out
 
   # ------------------------------------------------------------------ installer
+  # ------------------------------------------------------------------ CLAUDE_CONFIG_DIR
+  # Claude Code keeps everything in $CLAUDE_CONFIG_DIR when it is set; the scripts must default to it, not ~/.claude.
+  Section 'CLAUDE_CONFIG_DIR'
+  try {
+    [Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', (Join-Path $Fixtures 'team-ok\claude-home'))
+    $r = Invoke-Script (Join-Path $Root 'scripts\check-team.ps1') @('-Project', (Join-Path $Fixtures 'team-ok'))
+    Check 'check-team finds the agent files in CLAUDE_CONFIG_DIR without -ClaudeHome' (($r.Exit -eq 0) -and ($r.Out -notmatch 'no agent file exists')) $r.Out
+    [Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', $Fixtures)
+    $r = Invoke-Ledger @('-Project', 'C:\fixture\proj', '-Format', 'json')
+    $g = $null; try { $g = $r.Out | ConvertFrom-Json } catch { }
+    Check 'ledger reads transcripts from CLAUDE_CONFIG_DIR\projects without -ProjectsRoot' (($r.Exit -eq 0) -and $g -and ($g.requests -eq $exp.requests)) ($r.Out + $r.Err)
+    $cfgHome = Join-Path $Work 'config-dir-home'
+    New-Item -ItemType Directory -Path $cfgHome | Out-Null
+    [Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', $cfgHome)
+    $r = Invoke-Script (Join-Path $Root 'install.ps1') @('-NoSettings')
+    Check 'install.ps1 installs into CLAUDE_CONFIG_DIR without -ClaudeHome' (($r.Exit -eq 0) -and (Test-Path (Join-Path $cfgHome 'agents\lead.md')) -and (Test-Path (Join-Path $cfgHome 'agent-crew\installed.json'))) ($r.Out + $r.Err)
+  } finally {
+    [Environment]::SetEnvironmentVariable('CLAUDE_CONFIG_DIR', $null)
+  }
+
   Section 'install.ps1'
   $install = Join-Path $Root 'install.ps1'
   $home1 = Join-Path $Work 'claude-home'

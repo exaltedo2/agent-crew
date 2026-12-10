@@ -1,6 +1,6 @@
 {
-  "lead_compact_window": 200000,
+  "lead_compact_window": 300000,
   "agent_compact_windows": {},
-  "reason": "initial guess: typical repo",
+  "reason": "recommended start (250000-400000); 1000000 = full window",
   "updated": "<ISO timestamp>"
 }

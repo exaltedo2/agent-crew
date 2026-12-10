@@ -13,7 +13,7 @@
 set -eu
 
 SRC=$(cd "$(dirname "$0")" && pwd)
-CLAUDE_HOME="${HOME}/.claude"
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}"
 NO_SETTINGS=0
 UPDATE=0
 UNINSTALL=0

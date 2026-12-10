@@ -4,6 +4,31 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 0.9.0 - 2026-12-10
+
+- **`CLAUDE_CONFIG_DIR` is honoured everywhere.** `install.ps1` / `install.sh`, `check-team.ps1` and `ledger.ps1`
+  default to `$CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`. Before, with the variable set, `check-team`
+  reported every user-level agent as missing, the ledger found no transcripts (so the retro, the optimizer and the
+  trial budget had no numbers) and the skills pointed at a folder that did not exist. Agents and skills now define
+  `$CREW` from the variable. New tests run all three with only `CLAUDE_CONFIG_DIR` set.
+- **No upper bound on compact windows.** `lead_compact_window` was clamped to 100000-400000 and
+  `agent_compact_windows` to 100000-1000000; now only the minimum (100000) remains. Recommended lead start is
+  250000-400000 (template 300000); `1000000` means the model's full window, chosen by the user ("use 1M").
+  The docs now say plainly that the project value beats a top-level `autoCompactWindow` in the user's
+  `settings.json`.
+- **`check-team`:** a roster without a `## Active` heading fails (it used to pass as "0 active agents" and skip
+  every roster check); its table is still read so the other checks run. An `Agent` header column is accepted like
+  `Name`. The trial model/effort warning skips trials whose Evidence starts with `user-approved`.
+- `lead.md`: the user's direct request for a model ("use fable for this") wins over USER.md "Available models";
+  a model under "Never use" needs one confirmation.
+- `crew-bootstrap` adds `.claude/team/agent-state/` to the `.gitignore` lines; the roster template marks the core
+  agents `user-approved` (as the bootstrap says).
+- **Docs:** the README is a short overview with real results and tips for long chats (keep one chat, ask for a
+  `state.md` update when the AI drifts, start a new chat only if that does not help), when to use it (big or multi-day projects; build the skeleton and pipeline first), shaping the team to the project (pick subagents at setup, add roles as the project grows), and what it was tested with (Claude Pro only; other plans and `fable` untested); the details moved to `docs/` (team files, hooks, RAM guard, context
+  windows, models and cost, autonomy, testing, results from real use). New `CONTRIBUTING.md`, issue and pull request templates, `.github/CODEOWNERS`.
+- Update: `install.ps1 -Update`. In a crew project, raise or lower `lead_compact_window` in
+  `.claude/team/session.json` if you want something other than your current value.
+
 ## 0.8.0 - 2026-12-08
 
 - **New hook `state-upkeep`** (UserPromptSubmit, fires in the main session, so for the lead only). It counts the

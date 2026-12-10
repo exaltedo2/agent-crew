@@ -12,14 +12,14 @@
   The `subagent_tokens` figure in notifications is a context size, not spend. This is spend.
 
 .PARAMETER Project       Project folder (default: current folder).
-.PARAMETER ProjectsRoot  Where Claude Code keeps transcripts (default: $HOME\.claude\projects).
+.PARAMETER ProjectsRoot  Where Claude Code keeps transcripts (default: $env:CLAUDE_CONFIG_DIR\projects when set, else $HOME\.claude\projects).
 .PARAMETER Since         Only requests at or after this date/time (any format [datetime] reads).
 .PARAMETER Session       Only this session id (the jsonl file name without extension).
 .PARAMETER Alias         Rename agent types, "old=new" (for example bug-hunter=reviewer). Several allowed: -Alias a=b,c=d.
 .PARAMETER Format        table (default), json or md.
 .PARAMETER MainAgent     Name for the main thread. Default: the "agent" value of .claude\settings*.json, else "main".
 .PARAMETER Prices        Path to a prices.json (default: ..\data\prices.json next to this script).
-.PARAMETER LocalPrices   Optional user file merged over prices.json (default: $HOME\.claude\team\prices.local.json).
+.PARAMETER LocalPrices   Optional user file merged over prices.json (default: <Claude config folder>\team\prices.local.json).
                          Its "families" entries add or replace families by name, its "overrides" are added, its "default" replaces the default.
 .PARAMETER Mode          usage (default): each row's share of the total, weighted by model price (what matters under
                          subscription limits), no dollars. cost: also show estimated dollars.
@@ -27,7 +27,7 @@
 [CmdletBinding()]
 param(
   [string]$Project = (Get-Location).Path,
-  [string]$ProjectsRoot = (Join-Path $HOME '.claude\projects'),
+  [string]$ProjectsRoot = (Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }) 'projects'),
   [string]$Since,
   [string]$Session,
   [string[]]$Alias = @(),
@@ -35,7 +35,7 @@ param(
   [string]$Format = 'table',
   [string]$MainAgent,
   [string]$Prices,
-  [string]$LocalPrices = (Join-Path $HOME '.claude\team\prices.local.json'),
+  [string]$LocalPrices = (Join-Path $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }) 'team\prices.local.json'),
   [ValidateSet('usage', 'cost')]
   [string]$Mode = 'usage'
 )
@@ -364,7 +364,7 @@ foreach ($d in @($detail) + @($byAgent)) {
 $warnings = New-Object System.Collections.Generic.List[string]
 foreach ($lw in $localWarnings) { $warnings.Add($lw) }
 if ($bad -gt 0) { $warnings.Add("WARNING: $bad line(s) could not be parsed (for example lines over 2 MB) and are NOT counted: the totals are too low.") }
-if ($unknownModels.Count -gt 0) { $warnings.Add('WARNING: unknown model family in ' + (($unknownModels | Sort-Object) -join ', ') + ': priced with the rough default weight. To price it, add a family (a "match" word from the model id plus prices) to ~/.claude/team/prices.local.json (see README, Models).') }
+if ($unknownModels.Count -gt 0) { $warnings.Add('WARNING: unknown model family in ' + (($unknownModels | Sort-Object) -join ', ') + ': priced with the rough default weight. To price it, add a family (a "match" word from the model id plus prices) to team/prices.local.json in the Claude config folder (see docs/models-and-cost.md).') }
 if ($Mode -eq 'cost') {
   $warnings.Add("Costs are ESTIMATES from the agent-crew data folder prices.json (as of $($priceTable.as_of), status: $($priceTable.status)). Token counts are exact.")
 } else {
