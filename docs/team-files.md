@@ -11,6 +11,8 @@ Back to the [README](../README.md).
 | `roster.md` | active agents (why, evidence, trial/kept, uses, hire date for trials, retire criterion), retired | 80 lines |
 | `state.md` | the shared board of all lead chats: goal, open tasks with `owner: <chat-id>`, messages between chats (`@<chat-id>`), pending decisions, index. Not a log. | 50 lines, 5000 characters |
 | `chats/<chat-id>.md` | one lead chat's own state: goal, current work, running agents, next steps (template `templates/chat.md`); `chats/<chat-id>.json` next to it is kept by the hooks (gitignored) | 40 lines, 4000 characters |
+| `shared/lead-rules.md` | the lead's lasting rules and must-not-forget facts (`for: [lead]`, printed at every start and after each compaction); reviewed at every full upkeep | shared-note caps |
+| `upkeep-checks.md` | the lead's own checklist: each line is added to every full upkeep reminder; the lead extends it | 12 lines, 700 characters used |
 | `roles/<agent>.md` | optional rule addendum for one agent | |
 | `shared/<topic>.md` | knowledge several agents need, kept once (see [Shared notes](#shared-notes)); `shared/README.md` explains the format | `for: [all]` 60 lines in total, 150 per agent |
 | `session.json` | the lead's compact window and per-agent windows (gitignored), see [Context windows](context-windows.md) | |

@@ -188,6 +188,12 @@ you ── lead ──┬── scout      (haiku: where is X?)
   start **250000-400000** tokens; no upper bound, so `1000000` (the full window) is fine if you prefer it: ask
   the lead. Subagents have smaller windows of their own. Details: [Context windows](docs/context-windows.md).
 
+  **Why 250k-400k and not the full 1M?** What usually goes wrong in a long chat is not the window size but the
+  compaction: the summary drops things and Claude forgets. agent-crew handles that with the state files, which are
+  kept current and brought back after every compaction, so nothing important depends on a huge context. A full
+  1M window would mean every turn re-reads up to a million tokens, which is expensive and often less focused. With
+  the state files a smaller window does the same job better and for fewer tokens.
+
 ## Long chats
 
 What we saw in daily use (observations from several projects, not a benchmark):

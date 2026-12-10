@@ -79,7 +79,9 @@ The lead writes its own team files itself:
   current time. Your own chat file `chats/<chat-id>.md` comes from `templates/chat.md` (the session-start hook
   tells you your chat id).
 - `.last-retro` containing the current ISO timestamp (so the retro is not due at once).
-- `shared/README.md` from `$CREW/templates/shared-README.md` (the format of shared notes; no notes yet).
+- `shared/README.md` from `$CREW/templates/shared-README.md` (the format of shared notes) and
+  `shared/lead-rules.md` from `$CREW/templates/lead-rules.md` (where the lead's lasting rules start; empty), and
+  `upkeep-checks.md` from `$CREW/templates/upkeep-checks.md` (the lead's own checklist for every full upkeep).
   Facts several agents will need (for example a hazard every agent must respect) go into
   `shared/<topic>.md` with a `for:` list instead of into every brief.
 - no `reports/` or `snapshots/` folder: agents and hooks create them when first needed.

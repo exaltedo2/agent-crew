@@ -1,7 +1,7 @@
 <!-- The shared board of the project: every lead chat reads and writes it. Not a log: delete finished items.
 Caps: 50 lines and 5000 characters, one item per line under 200 characters. Only the CURRENT situation lives here:
-rules, lasting decisions and must-not-forget facts go to a shared note .claude/team/shared/<topic>.md with
-for: [lead] (printed at every start and after each compaction); finished items go to state-archive.md or are deleted.
+rules, lasting decisions and must-not-forget facts go to .claude/team/shared/lead-rules.md (printed at every
+start and after each compaction); finished items go to state-archive.md or are deleted.
 Each chat's own work and running agents live in .claude/team/chats/<chat-id>.md, not here.
 After a compaction this file is the base; the summary's newer part wins, then rewrite this file. -->
 

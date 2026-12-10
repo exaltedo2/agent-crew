@@ -4,6 +4,19 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 1.1.0 - 2026-12-11
+
+- **Rules get the same care as `state.md`.** The lead's lasting rules start in `.claude/team/shared/lead-rules.md`
+  (`for: [lead]`, new template; printed at every start and after each compaction); the lead may add more shared
+  notes for itself when a topic deserves its own file. File names under `.claude/team/` are always English.
+- **Every full upkeep reminder reviews the rules** (contradictions, outdated or senseless rules, duplicates, rules
+  the user gave recently, rules that ended up in `state.md`) and adds the lead's **own checklist**,
+  `.claude/team/upkeep-checks.md` (new template): the lead adds a check whenever something keeps slipping or the
+  user asks for one.
+- README and docs explain why a 250k-400k compact window is recommended instead of the full 1M: forgetting happens
+  at compaction, which the state files handle, so a smaller window does the job better for fewer tokens.
+- `crew-bootstrap` creates `shared/lead-rules.md` and `upkeep-checks.md`.
+
 ## 1.0.0 - 2026-12-11
 
 agent-crew now **adds features and forbids nothing by default**, keeps the lead's state current and small, and lets

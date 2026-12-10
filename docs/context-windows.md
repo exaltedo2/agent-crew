@@ -44,6 +44,16 @@ the full window there, set `lead_compact_window` to `1000000` (or ask the lead t
 not fight them: it leaves settings alone and says which value wins. The `--autocompact` flag cannot be seen by
 scripts. `check-team` prints the effective value and its source.
 
+### Why 250k-400k is recommended
+
+In practice a long chat goes wrong at compaction, not because the window is too small: the summary drops details
+and Claude forgets what it was doing. agent-crew prevents that with the state files (the chat file and the board),
+which the hooks keep current and print again after every compaction, with the summary told to list everything newer
+than them. So nothing important depends on keeping the whole conversation in context. A full 1M window makes every
+turn re-read up to a million tokens, which costs more and is often less focused; with the state files a
+250k-400k window does the same job better for fewer tokens. If you still prefer the full window, ask the lead
+("use 1M").
+
 ## Subagent windows
 
 Every crew agent ships an `autoCompactWindow` in its front matter: scout 100000, thinker / architect / optimizer
