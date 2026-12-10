@@ -52,6 +52,11 @@ No controlled comparison against a single-agent session exists yet. Method, limi
 | `architect` | Options, a recommendation, a numbered task list for the coder. | opus / high |
 | `optimizer` | Every ~5 merged features: repeating failure classes and token waste, at most 8 general fixes. | opus / high |
 
+The models in this table are **defaults, not fixed**: the lead picks the model and effort for every job from the
+project's `routing.md` (the agent file's model is only a fallback). A small change goes to the coder on
+sonnet / low, a hard cross-system bug may go to opus / high, and a project role such as an engineer can run on
+sonnet when that is enough. You can also just tell the lead which model to use for a job.
+
 More roles to hire from [`catalog/`](catalog): `reviewer` (offered for every code project), `tester`,
 `ui-reviewer`, `security-reviewer`, `docs-writer`, `perf-profiler`. At most 7 active agents per project.
 
