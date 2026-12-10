@@ -112,20 +112,24 @@ cd agent-crew
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 ```
 
-Then, in a project, start Claude Code as usual and ask it to set up agent-crew:
-
-```powershell
-claude          # a normal session; `claude --agent lead` works exactly the same
-```
-
-A normal session in a crew project is the lead: the session-start hook gives it the lead's instructions (again
-after every compaction). Without a `.claude/team/` folder, ask it to run `crew-bootstrap`: it reads your repo,
-asks about five questions, proposes a roster, writes its team files and has the coder add `PROJECT.md`, the
-settings file and the `.gitignore` lines through a pull request. Approve the first writes under `.claude/` when
-Claude Code asks, then restart the session so the new agents load.
-
 macOS / Linux / Git Bash: `./install.sh` (best effort, much less tested; needs `python3` and PowerShell 7 `pwsh`
 for the hooks).
+
+### Start agent-crew in a project
+
+Two ways, both done **once per project**; they work the same afterwards.
+
+1. **`claude --agent lead`** in the project. The lead finds no `.claude/team/` folder and sets the project up by
+   itself. The setup also writes `"agent": "lead"` into the project's `.claude/settings.local.json`, so from then on
+   every chat in that project (a new one or a resumed one) opens as the lead with a plain `claude`: you never type
+   `--agent lead` again.
+2. **A normal chat** (`claude`), then ask *"set up agent-crew"*. It runs the `crew-bootstrap` skill and creates the
+   `.claude/team/` folder. From then on every normal chat in that project is the lead: the session-start hook gives
+   it the lead's instructions (again after every compaction). Nothing to repeat either.
+
+Either way the setup reads your repo, asks about five questions, proposes a roster, writes its team files and has the
+coder add `PROJECT.md`, the settings file and the `.gitignore` lines through a pull request. Approve the first writes
+under `.claude/` when Claude Code asks, then restart the chat so the new agents load.
 
 ### Where it installs
 

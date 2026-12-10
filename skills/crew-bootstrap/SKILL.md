@@ -108,7 +108,9 @@ paths to put them in place on a branch with a pull request (`PROJECT.md` is comm
   user named in question 5; leave `lead_writable: []` unless the user names a safe extra glob.
 - `.claude/settings.local.json` from `$CREW/templates/settings.local.json` (no compact window in it: the
   session-start hook writes `autoCompactWindow` there from `session.json`): if the file exists,
-  add only the missing keys. The values are guesses; tell the user they can change them.
+  add only the missing keys. Keep `"agent": "lead"` only when this session was started with `claude --agent lead`
+  (then every later session in the project starts that way); in a normal session leave that key out (the hooks
+  make a normal session the lead anyway). The values are guesses; tell the user they can change them.
 - `.gitignore`: add these lines if missing (create the file if needed):
 
 ```

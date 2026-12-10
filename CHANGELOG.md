@@ -16,6 +16,9 @@ several lead chats work in one project.
   `USER.md`, announced by `session-start`) restores the old behaviour: the lead only orchestrates and `guard-paths`
   keeps it to the team files. `guard-paths` does nothing outside strict mode. The RAM guard and the session-link
   guard stay on in both modes (each can be switched off).
+- **Two ways to start, both once per project** (README): `claude --agent lead` (the setup then writes
+  `"agent": "lead"` into the project's settings, so plain `claude` opens as the lead afterwards), or a normal chat
+  and "set up agent-crew" (`crew-bootstrap` now leaves the `agent` key out in that case).
 - **A normal session is the lead.** `session-start` gives a session that was not started with `--agent lead` the
   lead's instructions (the project's or the user's `agents/lead.md`, without front matter), at start and again after
   every compaction, so both ways of starting behave the same. In strict mode `guard-paths` treats the main session
