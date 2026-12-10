@@ -846,7 +846,7 @@ try {
   Check 'state-upkeep: flags a fresh working state file missing from state.md' ($uc -match 'Working but missing from state\.md: coder-new222\.md') $uc
   Check 'state-upkeep: says rules and must-not-forget facts do not belong in state.md' (($uc -match 'holds only the current situation') -and ($uc -match 'lead-rules\.md')) $uc
   Check 'state-upkeep: asks for one short line to the user' ($uc -match 'ONE short line') $uc
-  Check 'state-upkeep: the full reminder has the lead review its rules' (($uc -match '\(3\) Rules: review your rules') -and ($uc -match 'contradict') -and ($uc -match 'lead-rules\.md')) $uc
+  Check 'state-upkeep: the full reminder has the lead review its rules' (($uc -match '\(3\) Rules: review your rules') -and ($uc -match 'contradict') -and ($uc -match 'lead-rules\.md') -and ($uc -match 'reaches only who needs it') -and ($uc -match 'narrow a for: \[all\] note')) $uc
   [System.IO.File]::WriteAllText((Join-Path $suT 'upkeep-checks.md'), "<!-- comment`nline two -->`n- Check the open PRs`n- Are uploads waiting?`n")
   foreach ($i in 1..5) { $r = Up-Hook 'cl' }
   $cj = $null; try { $cj = $r.Out | ConvertFrom-Json } catch { }

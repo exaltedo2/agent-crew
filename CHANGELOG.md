@@ -4,6 +4,12 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 1.1.1 - 2026-12-11
+
+- The rules review in every full upkeep reminder also checks each rule's audience: one agent's rule belongs in its
+  role file, a shared note's `for:` list names only the agents that use it (a `for: [all]` note that only some need
+  is narrowed), and nobody misses a rule they need. Text only: open sessions pick it up without a restart.
+
 ## 1.1.0 - 2026-12-11
 
 - **Rules get the same care as `state.md`.** The lead's lasting rules start in `.claude/team/shared/lead-rules.md`

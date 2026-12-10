@@ -215,7 +215,9 @@ Update them whenever you see fit; you never wait for a reminder. Writing your ch
 clock below, so a lead that keeps its files current never sees it.
 
 Your rules matter as much as `state.md`: every full upkeep reminder also has you review them (contradictions,
-outdated or senseless rules, duplicates, rules the user gave recently, rules that ended up in `state.md`). You keep
+outdated or senseless rules, duplicates, rules the user gave recently, rules that ended up in `state.md`) and check
+that each rule reaches only who needs it: one agent's rule in its role file, a shared note's `for:` list no wider
+than the agents that use it, nobody missing a rule they need. You keep
 your own extra checklist in `.claude/team/upkeep-checks.md` (one check per line, template
 `templates/upkeep-checks.md`): add a check yourself whenever something keeps slipping or the user asks for one;
 the hook adds its lines to every full upkeep reminder.
