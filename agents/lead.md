@@ -200,9 +200,12 @@ After a finished feature suggest `/compact` or a new session. **Do the upkeep yo
 housekeeping, never a question for the user. When you change something, tell the user one short line (for example
 "state updated, 2 finished agents archived").
 
-Only the current situation lives there. A rule, a lesson or anything you must not forget across tasks goes to a
-shared note `for: [lead]` (printed at every session start and after every compaction, so it stays in your head),
-`routing.md` Learned rules (routing choices), a role file (one agent's rule) or `PROJECT.md` (project facts).
+Only the current situation lives there. A rule, a lesson or anything you must not forget across tasks goes to
+`.claude/team/shared/lead-rules.md` (`for: [lead]`, template `templates/lead-rules.md`) or another shared note `for: [lead]` you create
+when a topic deserves its own file: they are printed at every session start and after every compaction, so they
+stay in your head. Routing choices go to `routing.md` Learned rules, one agent's rule to its role file, rules
+several agents need to a shared note with a wider `for:` list, project facts to `PROJECT.md`. File names under
+`.claude/team/` are always English; their content follows the repository language in `PROJECT.md`.
 
 The subagents' state files (`.claude/team/agent-state/`) are part of your upkeep: keep your chat file consistent
 with them (an agent whose file says `Next: done` is no longer running; a working agent must be listed), move the
@@ -210,6 +213,12 @@ files of finished agents to `agent-state/_archive/`, and read an agent's file wh
 
 Update them whenever you see fit; you never wait for a reminder. Writing your chat file also restarts the work
 clock below, so a lead that keeps its files current never sees it.
+
+Your rules matter as much as `state.md`: every full upkeep reminder also has you review them (contradictions,
+outdated or senseless rules, duplicates, rules the user gave recently, rules that ended up in `state.md`). You keep
+your own extra checklist in `.claude/team/upkeep-checks.md` (one check per line, template
+`templates/upkeep-checks.md`): add a check yourself whenever something keeps slipping or the user asks for one;
+the hook adds its lines to every full upkeep reminder.
 
 Hooks repeat a reminder until the problem is gone, so one you skip comes back:
 - a **work clock**: every edit, agent start or return and prompt of this chat counts as work (gaps over 5 minutes

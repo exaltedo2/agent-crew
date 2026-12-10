@@ -35,8 +35,9 @@ try {
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { }
   if ($full) {
     $text = if ($count -ge 1 -and ($count % $every) -eq 0) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
+    try { $text = $text + (Get-UpkeepExtras $team) } catch { }
     if ($nag) { $text = $text + "`n" + $nag }
-    if ($text.Length -gt 2000) { $text = $text.Substring(0, 1997) + '...' }
+    if ($text.Length -gt 3000) { $text = $text.Substring(0, 2997) + '...' }
   } elseif ($nag) {
     $text = $nag
   } else { exit 0 }

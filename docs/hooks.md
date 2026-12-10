@@ -46,7 +46,7 @@ lead, and:
 - **`state.md` cannot grow past its caps** (in standard mode this is only a warning from `check-caps` and
   `state-upkeep`). A lead edit that would leave `state.md` over 50 lines or 5000
   characters and make it bigger is denied, with instructions to prune first (finished items to
-  `state-archive.md`, lasting rules to a shared note `for: [lead]`, long lines split). Edits that make it smaller
+  `state-archive.md`, lasting rules to `shared/lead-rules.md`, long lines split). Edits that make it smaller
   always pass. A line cap alone was beaten in practice by 400-character lines.
 - **Report-only agents** (thinker, architect, optimizer, reviewer, ui-reviewer, security-reviewer, perf-profiler,
   plus `report_only_agents` in `PROJECT.md`) may write only `.claude/team/reports/**`.
@@ -131,7 +131,11 @@ asking the user and tells the user one short line. It also counts the prompts of
   agent id is not in `state.md` (to move to `agent-state/_archive/`);
 - compare `state.md` with the subagents' state files: an agent whose own file says `Next: done` but is still
   listed in `state.md`, and one that wrote its file in the last day, is not done, and is missing from `state.md`;
-- keep rules out of `state.md`: a lasting rule or must-not-forget fact goes to a shared note `for: [lead]`
+- review the lead's rules (`shared/lead-rules.md` and its other shared notes): contradictions, outdated or
+  senseless rules, duplicates, rules the user gave recently;
+- the lead's own checks: every line of `.claude/team/upkeep-checks.md` (at most 12 lines, 700 characters), a
+  checklist the lead extends itself when something keeps slipping;
+- keep rules out of `state.md`: a lasting rule or must-not-forget fact goes to `shared/lead-rules.md`
   (printed at every start and after every compaction) or `routing.md` Learned rules.
 
 ## Limits

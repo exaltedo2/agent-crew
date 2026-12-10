@@ -425,7 +425,7 @@ function Get-StateGrowthBlock {
   $over = ($newLines -gt $cap) -or ($new.Length -gt $script:StateMaxChars)
   $grows = ($newLines -gt $oldLines) -or ($new.Length -gt $old.Length)
   if (-not ($over -and $grows)) { return '' }
-  return "agent-crew: state.md would have $newLines lines and $($new.Length) characters (caps $cap lines, $($script:StateMaxChars) characters) and this edit makes it bigger. Prune it first, in one edit that makes it smaller: move finished or outdated items to .claude/team/state-archive.md (or delete them), move lasting rules, decisions and must-not-forget facts to a shared note .claude/team/shared/<topic>.md with for: [lead] (printed at every start and after each compaction) or to routing.md Learned rules, and shorten long lines (one line, one item, under $($script:StateMaxLineChars) characters). Then make your change."
+  return "agent-crew: state.md would have $newLines lines and $($new.Length) characters (caps $cap lines, $($script:StateMaxChars) characters) and this edit makes it bigger. Prune it first, in one edit that makes it smaller: move finished or outdated items to .claude/team/state-archive.md (or delete them), move lasting rules, decisions and must-not-forget facts to .claude/team/shared/lead-rules.md (printed at every start and after each compaction) or to routing.md Learned rules, and shorten long lines (one line, one item, under $($script:StateMaxLineChars) characters). Then make your change."
 }
 
 function Get-CrewVersion {
@@ -1291,7 +1291,7 @@ function Get-StateUpkeepText {
   if ($existing.Count -gt 0) { $arch = $existing[0].Name }
   $chatPart = ''
   if ($ChatId) { $chatPart = "your chat file .claude/team/chats/$ChatId.md (your work, your running agents) and " }
-  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply, yourself, without asking the user: (1) EDIT $($chatPart).claude/team/state.md (the shared board), do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. state.md holds only the current situation: move any lasting rule or must-not-forget fact out of it, to a shared note for [lead] (printed at every start and after each compaction) or routing.md Learned rules. $stateInfo (2) Sub-agents:"
+  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply, yourself, without asking the user: (1) EDIT $($chatPart).claude/team/state.md (the shared board), do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. state.md holds only the current situation: move any lasting rule or must-not-forget fact out of it, to .claude/team/shared/lead-rules.md (printed at every start and after each compaction) or routing.md Learned rules. $stateInfo (2) Sub-agents:"
   $tail = " Prune flagged memories (keep reusable general rules, move per-task logs to an archive file in the same folder, fix stale or wrong facts and machine-specific absolute paths) yourself where you may write, else delegate; move idle agent-state files to agent-state/_archive/. Then tell the user ONE short line only, e.g. 'state updated'."
   $flags = @()
   foreach ($m in @(Get-AgentMemoryReport $Project)) {
@@ -1775,5 +1775,31 @@ function Get-ActiveUpkeepText {
   param([string]$Project, [string]$Team, [string]$ChatId, [int]$Minutes)
   $full = Get-StateUpkeepText $Project $Team 0 0 $ChatId
   $full = $full -replace '^agent-crew state upkeep \(prompt 0, every 0\)\.', "agent-crew state upkeep: about $Minutes minutes of work since your state file was last written."
+  try { $full = $full + (Get-UpkeepExtras $Team) } catch { }
   return $full
+}
+
+function Get-UpkeepExtras {
+  # The part of the full upkeep reminder about the lead's rules and its own extra checks:
+  # (3) review the rules (shared notes for the lead); (4) the lines of .claude/team/upkeep-checks.md, the checklist the
+  # lead keeps itself (at most 12 lines, 700 characters; comment lines and blank lines are skipped).
+  param([string]$Team)
+  $t = ' (3) Rules: review your rules (.claude/team/shared/lead-rules.md and the other shared notes for you): fix rules that contradict each other or the code, are outdated or no longer make sense, merge duplicates, add rules the user gave in recent messages, and move any rule you find in state.md or a chat file there.'
+  $f = Join-Path $Team 'upkeep-checks.md'
+  if (Test-Path -LiteralPath $f -PathType Leaf) {
+    $items = @(); $used = 0; $inComment = $false
+    foreach ($l in [System.IO.File]::ReadAllLines($f)) {
+      $x = $l.Trim()
+      if ($inComment) { if ($x -match '-->') { $inComment = $false }; continue }
+      if ($x -match '^<!--') { if ($x -notmatch '-->') { $inComment = $true }; continue }
+      if (-not $x -or $x -match '^#' -or $x -match '^---') { continue }
+      $x = $x.TrimStart('-', '*', ' ')
+      if ($x.Length -gt 160) { $x = $x.Substring(0, 160) }
+      if ($items.Count -ge 12 -or ($used + $x.Length) -gt 700) { break }
+      $items += $x; $used += $x.Length + 2
+    }
+    if ($items.Count -gt 0) { $t += ' (4) Your own checks (.claude/team/upkeep-checks.md): ' + ($items -join '; ') + '.' }
+  }
+  $t += ' Add a check to upkeep-checks.md yourself whenever something keeps slipping.'
+  return $t
 }

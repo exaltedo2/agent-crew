@@ -441,6 +441,9 @@ try {
   $r = Invoke-Check $auArgs
   Check 'check-team: an unknown USER.md value warns and counts as ask' (($r.Exit -eq 0) -and ($r.Out -match "WARN: USER\.md team_autonomy 'sometimes'") -and ($r.Out -notmatch 'INFO: team_autonomy')) $r.Out
   # The shipped templates: USER.md carries the key; PROJECT.md only documents the restricting value; roster has Since.
+  $lr = Get-Content -Raw (Join-Path $Root 'templates\lead-rules.md')
+  Check 'templates: lead-rules.md is a shared note for the lead' (($lr -match '(?m)^for: \[lead\]') -and ($lr -match '(?m)^description: '))
+  Check 'templates: upkeep-checks.md exists' (Test-Path (Join-Path $Root 'templates\upkeep-checks.md'))
   Check 'templates: USER.md has team_autonomy ask, PROJECT.md documents only the restriction, roster has Since' (((Get-Content -Raw (Join-Path $Root 'templates\USER.md')) -match '(?m)^team_autonomy: ask$') -and ((Get-Content -Raw (Join-Path $Root 'templates\PROJECT.md')) -match '(?m)^# team_autonomy: ask$') -and ((Get-Content -Raw (Join-Path $Root 'templates\roster.md')) -match '\| Status \| Uses \| Since \|'))
 
   # ------------------------------------------------------------------ hooks
@@ -667,7 +670,7 @@ try {
   $overText = [System.IO.File]::ReadAllText($state)
   $lineCount = $overText.TrimEnd("`r", "`n").Split("`n").Count
   $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","old_string":"line 60","new_string":"line 60\nline 61"}')
-  Check 'state growth: the lead cannot grow an over-cap state.md, and is told how to prune' (($r.Exit -eq 2) -and ($r.Err -match 'Prune it first') -and ($r.Err -match 'for: \[lead\]') -and ($r.Err -match 'state-archive\.md')) "lines $lineCount; $($r.Err)"
+  Check 'state growth: the lead cannot grow an over-cap state.md, and is told how to prune' (($r.Exit -eq 2) -and ($r.Err -match 'Prune it first') -and ($r.Err -match 'lead-rules\.md') -and ($r.Err -match 'state-archive\.md')) "lines $lineCount; $($r.Err)"
   $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","old_string":"line 60\n","new_string":"","replace_all":false}')
   Check 'state growth: a shrinking edit of an over-cap state.md is allowed' ($r.Exit -eq 0) $r.Err
   $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","content":"# Session state\nshort\n"}')
@@ -835,14 +838,21 @@ try {
   $uj = $null; try { $uj = $r.Out | ConvertFrom-Json } catch { }
   $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
   Check 'state-upkeep: prompt 5 prints valid UserPromptSubmit JSON' (($r.Exit -eq 0) -and $uj -and ($uj.hookSpecificOutput.hookEventName -eq 'UserPromptSubmit') -and ($uc.Length -gt 100)) $r.Out
-  Check 'state-upkeep: text stays under 1500 characters and is pure ASCII JSON' (($uc.Length -le 1500) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) "$($uc.Length)"
+  Check 'state-upkeep: text stays under 3000 characters and is pure ASCII JSON' (($uc.Length -le 3000) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) "$($uc.Length)"
   Check 'state-upkeep: names state.md, its line count against the cap, updated value and hours since the edit' (($uc -match 'EDIT \.claude/team/state\.md') -and ($uc -match 'Now: 4 lines \(cap 50\), \d+ chars \(cap 5000\), updated: 2026-12-01, last edit 30 h ago')) $uc
   Check 'state-upkeep: flags the oversize memory with old dates and absolute paths, not the small one' (($uc -match 'big: 70 lines, 9 dated >14d, 9 abs paths') -and ($uc -notmatch 'small')) $uc
   Check 'state-upkeep: lists the idle agent-state file, not the running or the fresh one' (($uc -match 'agent-state files: 3') -and ($uc -match 'not running: coder-old111\.md') -and ($uc -notmatch 'not running: [^.]*(coder-run999|coder-new222)')) $uc
   Check 'state-upkeep: flags a state file whose Next is done but is still in state.md' ($uc -match 'Done but still in state\.md: coder-run999\.md') $uc
   Check 'state-upkeep: flags a fresh working state file missing from state.md' ($uc -match 'Working but missing from state\.md: coder-new222\.md') $uc
-  Check 'state-upkeep: says rules and must-not-forget facts do not belong in state.md' ($uc -match 'shared note for \[lead\]') $uc
+  Check 'state-upkeep: says rules and must-not-forget facts do not belong in state.md' (($uc -match 'holds only the current situation') -and ($uc -match 'lead-rules\.md')) $uc
   Check 'state-upkeep: asks for one short line to the user' ($uc -match 'ONE short line') $uc
+  Check 'state-upkeep: the full reminder has the lead review its rules' (($uc -match '\(3\) Rules: review your rules') -and ($uc -match 'contradict') -and ($uc -match 'lead-rules\.md')) $uc
+  [System.IO.File]::WriteAllText((Join-Path $suT 'upkeep-checks.md'), "<!-- comment`nline two -->`n- Check the open PRs`n- Are uploads waiting?`n")
+  foreach ($i in 1..5) { $r = Up-Hook 'cl' }
+  $cj = $null; try { $cj = $r.Out | ConvertFrom-Json } catch { }
+  $cc = if ($cj) { [string]$cj.hookSpecificOutput.additionalContext } else { '' }
+  Check 'state-upkeep: the lead''s own checks from upkeep-checks.md are added, comments skipped' (($cc -match '\(4\) Your own checks \(\.claude/team/upkeep-checks\.md\): Check the open PRs; Are uploads waiting\?') -and ($cc -notmatch 'line two')) $cc
+  Remove-Item -LiteralPath (Join-Path $suT 'upkeep-checks.md')
   # A state.md that mentions only the first 8 characters of a long agent id still counts as running.
   $longId = Join-Path $suT 'agent-state/coder-abcdef1234567890.md'
   [System.IO.File]::WriteAllText($longId, 'x'); (Get-Item -LiteralPath $longId).LastWriteTime = (Get-Date).AddDays(-3)
@@ -898,6 +908,8 @@ try {
   Check 'chats: state-upkeep nags on a plain prompt while a problem is open' (($r.Out -match 'still open') -and ($r.Out -match 'message\(s\) for you') -and ($r.Out -match 'chats/aaaa1111\.md is missing') -and ($r.Out -match 'do not ask the user')) $r.Out
   [System.IO.File]::WriteAllText((Join-Path $chT 'chats/aaaa1111.md'), "# Chat aaaa1111`n## Goal`ntests`n")
   [System.IO.File]::WriteAllText((Join-Path $chT 'state.md'), "# Session state (shared board)`n## Open tasks`n- [ ] docs, owner: cccc3333`nupdated: now`n")
+  New-Item -ItemType Directory -Force -Path (Join-Path $chT 'shared') | Out-Null
+  Copy-Item -LiteralPath (Join-Path $Root 'templates\lead-rules.md') -Destination (Join-Path $chT 'shared\lead-rules.md')
   $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}')
   Check 'chats: once fixed, a plain prompt is quiet again' ($r.Out.Trim() -eq '') $r.Out
   $r = Ret-Hook ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","session_id":"aaaa1111-0000-0000","tool_name":"Agent","tool_input":{"subagent_type":"coder"},"tool_response":"done"}')
@@ -1033,7 +1045,7 @@ try {
   $r1 = Up-Hook 'many'; $r2 = Up-Hook 'many'; $r3 = Up-Hook 'many'; $r4 = Up-Hook 'many'; $r5 = Up-Hook 'many'
   $uj = $null; try { $uj = $r5.Out | ConvertFrom-Json } catch { }
   $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
-  Check 'state-upkeep: dozens of flagged items are cut to "+N more" and the text stays under 2000 characters' (($uc.Length -gt 0) -and ($uc.Length -le 2000) -and ($uc -match '\+\d+ more') -and ($uc -match 'ONE short line')) "$($uc.Length)"
+  Check 'state-upkeep: dozens of flagged items are cut to "+N more" and the text stays under 3000 characters' (($uc.Length -gt 0) -and ($uc.Length -le 3000) -and ($uc -match '\+\d+ more') -and ($uc -match 'ONE short line')) "$($uc.Length)"
   [System.IO.File]::WriteAllText((Join-Path $suT 'state-history.md'), "old lines`n")
   $r1 = Up-Hook 'arch'; $r2 = Up-Hook 'arch'; $r3 = Up-Hook 'arch'; $r4 = Up-Hook 'arch'; $r5 = Up-Hook 'arch'
   Check 'state-upkeep: an existing state-*.md next to state.md is named as the archive' ($r5.Out -match '\(state-history\.md\)') $r5.Out
