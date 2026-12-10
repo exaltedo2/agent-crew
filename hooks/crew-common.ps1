@@ -554,8 +554,9 @@ function Get-RamHookIfRules {
 # The lead owns .claude/team/session.json {"lead_compact_window": N, "reason": "...", "updated": "..."}.
 # The SessionStart hook copies N (clamped) into the project's .claude/settings.local.json `autoCompactWindow`, the only
 # key it ever touches, unless the user set their own value (environment, user settings).
+# Only a lower bound: below it the lead compacts too often to work. No upper bound: Claude Code never uses more than
+# the model's window, so a value at or over it (for example 1000000) simply means "compact only when the window is full".
 $script:CompactMin = 100000
-$script:CompactMax = 400000
 
 function Read-JsonFile {
   # Parsed JSON object, or $null when the file is missing or not valid JSON.
@@ -574,7 +575,7 @@ function Get-UserClaudeHomes {
 
 function Get-CompactSession {
   # Reads <team>/session.json. Exists=$false when there is no file (feature unused). Problem is set when the file or
-  # its value is unusable; otherwise Value is the requested window clamped to [CompactMin, CompactMax].
+  # its value is unusable; otherwise Value is the requested window, raised to CompactMin when below it.
   param([string]$Team)
   $path = Join-Path $Team 'session.json'
   $r = @{ Path = $path; Exists = $false; Value = $null; Requested = $null; Clamped = $false; Reason = ''; Problem = '' }
@@ -589,7 +590,7 @@ function Get-CompactSession {
   $d = [double]$v
   if ([double]::IsNaN($d) -or [double]::IsInfinity($d) -or $d -ne [Math]::Floor($d)) { $r.Problem = 'lead_compact_window must be a whole number of tokens'; return $r }
   $r.Requested = [long]$d
-  $clamped = [Math]::Min([Math]::Max($r.Requested, $script:CompactMin), $script:CompactMax)
+  $clamped = [Math]::Max($r.Requested, $script:CompactMin)
   $r.Clamped = ($clamped -ne $r.Requested)
   $r.Value = [long]$clamped
   if ($j.PSObject.Properties['reason'] -and $j.reason) { $r.Reason = ([string]$j.reason).Trim() }
@@ -770,7 +771,7 @@ function Invoke-CompactWindowSync {
   if ($res -eq 'failed') { return @('agent-crew: could not write .claude/settings.local.json (file busy?); autoCompactWindow was not updated. It is retried at the next session start.') }
   if ($res -eq 'unchanged') { return @() }
   $why = ''; if ($s.Reason) { $why = " Reason: $($s.Reason)." }
-  $clamp = ''; if ($s.Clamped) { $clamp = " (requested $($s.Requested), clamped to $($script:CompactMin)-$($script:CompactMax))" }
+  $clamp = ''; if ($s.Clamped) { $clamp = " (requested $($s.Requested), raised to the minimum $($script:CompactMin))" }
   return @("agent-crew: lead compact window set to $($s.Value)$clamp in .claude/settings.local.json from .claude/team/session.json.$why It takes effect from the next session start (whether Claude Code picks up a settings change inside a running session is not verified).")
 }
 
@@ -782,7 +783,6 @@ function Invoke-CompactWindowSync {
 # default (changing that is a pull request to agent-crew). Claude Code only LOWERS a subagent's window with this field,
 # and CLAUDE_CODE_AUTO_COMPACT_WINDOW, when set, replaces it.
 $script:AgentCompactMin = 100000
-$script:AgentCompactMax = 1000000
 
 function Get-AgentCompactWindows {
   # Returns @{ Entries = @(@{ Name; Value; Requested; Clamped }); Problems = @(...) }. No file or no key: no entries.
@@ -802,7 +802,7 @@ function Get-AgentCompactWindows {
     $d = [double]$v
     if ([double]::IsNaN($d) -or [double]::IsInfinity($d) -or $d -ne [Math]::Floor($d)) { $r.Problems += "agent_compact_windows.$name must be a whole number of tokens"; continue }
     $req = [long]$d
-    $val = [long][Math]::Min([Math]::Max($req, $script:AgentCompactMin), $script:AgentCompactMax)
+    $val = [long][Math]::Max($req, $script:AgentCompactMin)
     $list += @{ Name = $name; Value = $val; Requested = $req; Clamped = ($val -ne $req) }
   }
   $r.Entries = $list
@@ -877,7 +877,7 @@ function Invoke-AgentCompactSync {
     $file = Join-Path $Project ".claude/agents/$($e.Name).md"
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { $missing += $e.Name; continue }
     $res = Set-AgentFileCompactWindow $file $e.Value
-    $clamp = ''; if ($e.Clamped) { $clamp = " (requested $($e.Requested), clamped to $($script:AgentCompactMin)-$($script:AgentCompactMax))" }
+    $clamp = ''; if ($e.Clamped) { $clamp = " (requested $($e.Requested), raised to the minimum $($script:AgentCompactMin))" }
     if ($res -eq 'changed') { $changed += "$($e.Name) $($e.Value)$clamp" }
     elseif ($res -eq 'unreadable') { $out += "agent-crew: .claude/agents/$($e.Name).md has no front matter; its autoCompactWindow was not set." }
     elseif ($res -eq 'failed') { $out += "agent-crew: could not write .claude/agents/$($e.Name).md (busy?); retried at the next session start." }

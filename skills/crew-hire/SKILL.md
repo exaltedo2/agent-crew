@@ -5,7 +5,12 @@ description: Decides how to add a capability to the agent team (role addendum, s
 
 # crew-hire
 
-Run by the lead. `$CREW` is `~/.claude/agent-crew`. With `team_autonomy: ask` (the default; see
+Run by the lead. `$CREW` is the `agent-crew` folder of the Claude config folder: `$CLAUDE_CONFIG_DIR/agent-crew` when that
+variable is set, else `~/.claude/agent-crew`. In PowerShell:
+`$CREW = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\agent-crew" } else { "$HOME\.claude\agent-crew" }`.
+`~/.claude` below means that same config folder.
+
+With `team_autonomy: ask` (the default; see
 "Autonomy") the lead proposes, the user approves in one line, and only then is anything written.
 
 ## When to hire

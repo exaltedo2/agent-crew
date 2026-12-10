@@ -26,7 +26,8 @@ repository. Read `.claude/team/PROJECT.md` (Context, Hazards, Conventions) and
 - Agent memories `.claude/agent-memory/*/MEMORY.md`, role addenda `.claude/team/roles/*.md`, shared notes
   `.claude/team/shared/*.md`, `routing.md` (Evidence, Learned rules), `roster.md`, and the lessons or
   decision docs PROJECT.md names.
-- Cost: `powershell -NoProfile -File "$HOME/.claude/agent-crew/scripts/ledger.ps1" -Project . -Since <period start> -Format md`
+- Cost: `powershell -NoProfile -File "$CREW/scripts/ledger.ps1" -Project . -Since <period start> -Format md`, where
+  `$CREW` is `$CLAUDE_CONFIG_DIR/agent-crew` when that variable is set, else `~/.claude/agent-crew`
   (share of usage per agent, model and effort) and `scripts/agent-context.ps1 -Last 30` in the same folder
   (contexts, auto-compactions).
 

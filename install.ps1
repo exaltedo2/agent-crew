@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs agent-crew into a Claude Code user folder (default: $HOME\.claude).
+  Installs agent-crew into a Claude Code user folder (default: $env:CLAUDE_CONFIG_DIR when set, else $HOME\.claude).
   Windows PowerShell 5.1 and PowerShell 7 compatible.
 
 .DESCRIPTION
@@ -18,7 +18,7 @@
   only when it is still exactly what the installer wrote; a file you edited (or one that already
   existed) is never overwritten: the new version is written next to it as "<file>.new".
 
-.PARAMETER ClaudeHome  Target folder (default: $HOME\.claude). Use a temp folder to try it out.
+.PARAMETER ClaudeHome  Target folder (default: $env:CLAUDE_CONFIG_DIR when set, else $HOME\.claude). Use a temp folder to try it out.
 .PARAMETER NoSettings  Do not touch settings.json (hooks then only work through the agents' own front matter).
 .PARAMETER Update      Replace installed files that are unchanged by you with the new version; remove files
                        that no longer exist in agent-crew (an agent that moved to catalog\ is kept and untracked).
@@ -26,7 +26,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$ClaudeHome = (Join-Path $HOME '.claude'),
+  [string]$ClaudeHome = $(if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }),
   [switch]$NoSettings,
   [switch]$Update,
   [switch]$Uninstall
