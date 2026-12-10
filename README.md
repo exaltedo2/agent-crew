@@ -4,8 +4,8 @@
 [![tests](https://github.com/exaltedo2/agent-crew/actions/workflows/tests.yml/badge.svg)](https://github.com/exaltedo2/agent-crew/actions/workflows/tests.yml)
 
 A small, reusable multi-agent team for [Claude Code](https://claude.com/claude-code) that **measures and maintains
-itself**. One orchestrator (`lead`) talks to you and hands the work to cheap, focused subagents; hooks keep it
-disciplined, a ledger shows what each agent really costs, and a periodic retro prunes the team's notes and
+itself**. One orchestrator (`lead`) talks to you and hands the work to cheap, focused subagents; hooks keep its
+state current, a ledger shows what each agent really costs, and a periodic retro prunes the team's notes and
 proposes hires and retirements.
 
 No project knowledge is built in: each project describes itself in `.claude/team/PROJECT.md`, written for you by a
@@ -34,10 +34,10 @@ commits).
 - **Cheap by default.** Every job gets an explicit model and effort from a routing table (lookups on haiku, coding
   on sonnet, hard design on opus), and the expensive lead keeps its own context small.
 - **Costs you can see.** `ledger.ps1` reads the real Claude Code transcripts and shows each agent's share of usage.
-- **One long chat instead of many.** The lead keeps `state.md` (goal, open tasks, running agents, decisions) and
-  a hook reminds it to tidy that file every few prompts, so it forgets less and drifts less, and you can keep
-  working in the same chat for a long time. No new chat means no re-explaining the project and no rebuilding the
-  context, which saves tokens. See [Long chats](#long-chats).
+- **One long chat instead of many.** The lead keeps its state in two small files (its chat file and the shared
+  board, `state.md`) and hooks remind it, again and again until it is done, to keep them current, so it forgets
+  less and drifts less, and you can keep working in the same chat for a long time. No new chat means no
+  re-explaining the project and no rebuilding the context, which saves tokens. See [Long chats](#long-chats).
 - **Memory that stays small.** Team files have line caps, a retro prunes them, shared notes keep a fact in one
   place instead of in every brief, and state files survive compaction.
 - **Several chats, one project.** Each lead chat keeps its own state file; a shared board in `state.md` holds the
@@ -73,10 +73,10 @@ No controlled comparison against a single-agent session exists yet. Method, limi
 | `optimizer` | Every ~5 merged features: repeating failure classes and token waste, at most 8 general fixes. | opus / high |
 
 The models in this table are **defaults, not fixed**: the lead picks the model and effort for every job from the
-project's `routing.md` (the agent file's model is only a fallback), and a hook makes sure every subagent's model is
-written there first, so nothing silently runs on the session's (often most expensive) model. A small change goes to the coder on
-sonnet / low, a hard cross-system bug may go to opus / high, and a project role such as an engineer can run on
-sonnet when that is enough. You can also just tell the lead which model to use for a job.
+project's `routing.md` (the agent file's model is only a fallback), and a hook makes sure every subagent's model
+is written there first, so nothing silently runs on the session's (often most expensive) model. A small change
+goes to the coder on sonnet / low, a hard cross-system bug may go to opus / high, and a project role such as an
+engineer can run on sonnet when that is enough. You can also just tell the lead which model to use for a job.
 
 More roles to hire from [`catalog/`](catalog): `reviewer` (offered for every code project), `tester`,
 `ui-reviewer`, `security-reviewer`, `docs-writer`, `perf-profiler`. At most 7 active agents per project.
@@ -118,10 +118,10 @@ Then, in a project, start Claude Code as usual and ask it to set up agent-crew:
 claude          # a normal session; `claude --agent lead` works exactly the same
 ```
 
-A normal session in a crew project is the lead: the session-start hook gives it the lead's instructions (again after
-every compaction). Without a `.claude/team/` folder, ask it to run `crew-bootstrap`: it reads your repo, asks about five questions,
-proposes a roster, writes its team files and has the coder add `PROJECT.md`, the settings file and the
-`.gitignore` lines through a pull request. Approve the first writes under `.claude/` when Claude Code asks, then
+A normal session in a crew project is the lead: the session-start hook gives it the lead's instructions (again
+after every compaction). Without a `.claude/team/` folder, ask it to run `crew-bootstrap`: it reads your repo,
+asks about five questions, proposes a roster, writes its team files and has the coder add `PROJECT.md`, the
+settings file and the `.gitignore` lines through a pull request. Approve the first writes under `.claude/` when Claude Code asks, then
 restart the session so the new agents load.
 
 macOS / Linux / Git Bash: `./install.sh` (best effort, much less tested; needs `python3` and PowerShell 7 `pwsh`
@@ -188,11 +188,11 @@ you ── lead ──┬── scout      (haiku: where is X?)
 
 What we saw in daily use (observations from several projects, not a benchmark):
 
-- **Stay in the same chat.** With `state.md` kept up to date, the lead picks up where it left off, even after a
-  compaction: the summary lists what happened since `state.md` was last written, and the lead merges both and
-  rewrites `state.md` at once. Hooks remind it to update `state.md` every few prompts and every time a subagent
-  returns, also in long runs without your prompts. Opening a new chat costs
-  more, because the project, the decisions and the open work have to be explained and read in again.
+- **Stay in the same chat.** With its state files kept up to date, the lead picks up where it left off, even
+  after a compaction: the summary lists what happened since `state.md` was last written, and the lead merges both
+  and rewrites its files at once. Hooks remind it on every prompt while something is out of date and every time a
+  subagent returns, also in long runs without your prompts. Opening a new chat costs more, because the project,
+  the decisions and the open work have to be explained and read in again.
 - **If the AI starts to forget things or talk nonsense,** ask it to update `state.md` (and the agents' state
   files) first. That usually puts it back on track.
 - **If that does not help, start a new chat.** The new session reads `state.md` and continues from it. In our use
