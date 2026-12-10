@@ -121,8 +121,8 @@ claude          # a normal session; `claude --agent lead` works exactly the same
 A normal session in a crew project is the lead: the session-start hook gives it the lead's instructions (again
 after every compaction). Without a `.claude/team/` folder, ask it to run `crew-bootstrap`: it reads your repo,
 asks about five questions, proposes a roster, writes its team files and has the coder add `PROJECT.md`, the
-settings file and the `.gitignore` lines through a pull request. Approve the first writes under `.claude/` when Claude Code asks, then
-restart the session so the new agents load.
+settings file and the `.gitignore` lines through a pull request. Approve the first writes under `.claude/` when
+Claude Code asks, then restart the session so the new agents load.
 
 macOS / Linux / Git Bash: `./install.sh` (best effort, much less tested; needs `python3` and PowerShell 7 `pwsh`
 for the hooks).
