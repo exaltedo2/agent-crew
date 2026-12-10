@@ -4,6 +4,10 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## Unreleased
+
+- README: the crew table's models are defaults; the lead picks model and effort per job from `routing.md`.
+
 ## 0.9.0 - 2026-12-10
 
 - **`CLAUDE_CONFIG_DIR` is honoured everywhere.** `install.ps1` / `install.sh`, `check-team.ps1` and `ledger.ps1`
