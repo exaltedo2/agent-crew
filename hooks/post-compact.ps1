@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-  PostCompact hook. Appends the trigger (manual/auto) and the compact_summary to
-  .claude/team/compact_log.md and keeps the newest 20 entries. No-op without .claude/team.
+  PostCompact hook. Appends the trigger (manual/auto), who was compacted (the lead, or agent=<type>-<id> for a
+  subagent) and the compact_summary (cut at 8000 characters) to .claude/team/compact_log.md and keeps the newest 20
+  entries. No-op without .claude/team.
 #>
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'crew-common.ps1')
@@ -17,7 +18,10 @@ try {
   $log = Join-Path $root '.claude/team/compact_log.md'
   $stamp = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
   $summary = [string]$in.compact_summary
-  $entry = "$marker$stamp trigger=$($in.trigger) ===`n$summary`n"
+  if ($summary.Length -gt 8000) { $summary = $summary.Substring(0, 8000) + "`n[... cut at 8000 characters]" }
+  $who = 'lead'
+  if ($in.PSObject.Properties['agent_id'] -and $in.agent_id) { $who = "agent=$([string]$in.agent_type)-$([string]$in.agent_id)" }
+  $entry = "$marker$stamp trigger=$($in.trigger) $who ===`n$summary`n"
 
   $entries = @()
   if (Test-Path -LiteralPath $log -PathType Leaf) {

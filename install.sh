@@ -96,8 +96,10 @@ for tool in ("Bash", "PowerShell"):
     for g in ("*git *", "*gh *"):
         plan.append(("PreToolUse", tool, "no-session-links", "%s(%s)" % (tool, g)))
 plan += [("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "check-caps", None),
+         ("PostToolUse", "Agent|Task", "agent-return", None),
          ("PreCompact", None, "pre-compact", None), ("PostCompact", None, "post-compact", None),
-         ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None)]
+         ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None),
+         ("SubagentStart", None, "subagent-start", None), ("SessionEnd", None, "session-end", None)]
 def cmd(s): return 'pwsh -NoProfile -ExecutionPolicy Bypass -File "%s/hooks/%s.ps1"' % (crew, s)
 ours_cmds = set(cmd(p[2]) for p in plan)
 class Ours:

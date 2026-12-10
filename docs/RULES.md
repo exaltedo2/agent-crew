@@ -88,9 +88,12 @@ belong in a project's `.claude/team/routing.md` "Learned rules" or `PROJECT.md`,
     `.claude/team/roles/<agent>.md`), not only in the lead's.** Why: subagents do not see the
     lead's instructions; a rule only the lead knows is a rule nobody follows.
 16. **State is not a log.** `state.md` holds open tasks, running agents, pending decisions and
-    an index, under 50 lines; finished items are deleted and lasting knowledge moves to its
+    an index, under 50 lines and 5000 characters (a hook refuses edits that grow it past that); rules and
+    lasting decisions live in a shared note `for: [lead]`, not here; finished items are deleted and lasting knowledge moves to its
     cold home. Why: it is re-read after every compaction; a growing log defeats it. After a
-    compaction `state.md` is authoritative over the summary.
+    compaction `state.md` is the base and what the summary says happened after its last write wins; the
+    lead rewrites it at once (a stale `state.md` declared authoritative pulls the lead back to old work:
+    observed in one real project over a long unattended run).
 15a. **Knowledge several agents need lives once, in `.claude/team/shared/`, and the hooks pass it on.**
     Why: the same fact pasted into every brief, or copied into each agent's memory, costs tokens on every
     start and drifts apart when one copy is fixed. A note names its readers (`for:`), caps keep the

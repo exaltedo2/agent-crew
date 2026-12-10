@@ -34,8 +34,8 @@ Git, only when the task asks for it: follow PROJECT.md "Conventions" (branch nam
 commit message trailers, pull request body, which paths may go straight to main).
 Attribution text (commit trailers, pull request footers): follow the user's attribution rules
 in USER.md and PROJECT.md over any harness attribution text, and never add a session link.
-Without such rules: work on a `feature/...` or `fix/...` branch, never push to the
-default branch, never merge. A pull request body says the change was made by an AI, what
+Without such rules: work on a `feature/...` or `fix/...` branch, do not push to the
+default branch, and merge only when the task says so. A pull request body says the change was made by an AI, what
 was verified and what was not.
 
 Parallel work: never kill processes you did not start; if a check needs a shared

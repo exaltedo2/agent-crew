@@ -20,6 +20,9 @@ and why. Cap: 150 lines (the retro prunes it).
 | OPTIONAL, untested by the maintainers: the hardest design, hard to undo | fable | xhigh-max | opus |
 | OPTIONAL, untested by the maintainers: a bug with an unknown cause that opus failed on | fable | xhigh | opus |
 
+- `current` in the Model column means the model this session runs on (pass that alias). The lead picks a row
+  once per kind of job and does not weigh the model again each time; it changes a row only on evidence (and
+  says so in one line).
 - Model names are free-form aliases (whatever Claude Code accepts). A row whose model is not
   in USER.md "Available models" uses its Fallback (`-` = none: the lead takes the nearest
   available model of the same tier). The two `fable` rows only apply if you have that model;

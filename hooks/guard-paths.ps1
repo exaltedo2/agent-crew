@@ -1,7 +1,9 @@
 <#
 .SYNOPSIS
-  PreToolUse hook for Edit|Write|MultiEdit|NotebookEdit. Keeps the lead and the report-only
-  agents inside the places they may write. Block = exit code 2 with the reason on stderr.
+  PreToolUse hook for Edit|Write|MultiEdit|NotebookEdit. Strict mode only: it does nothing unless strict mode is
+  switched on (`strict_mode: true` in PROJECT.md or USER.md front matter, or AGENT_CREW_STRICT_MODE=1). agent-crew
+  guides the lead and the agents through their prompts; it does not forbid by default. When switched on, it keeps
+  the lead and the report-only agents inside the places they may write. Block = exit code 2 with the reason on stderr.
 
   - lead: .claude/team/** (also ~/.claude/team/reports/**, never USER.md or ram-guard.json there) and the PROJECT.md `lead_writable` globs,
     plus files outside the project matching the optional USER.md `lead_writable` globs (never inside a git
@@ -54,6 +56,7 @@ try {
   $cwd = [string]$in.cwd
   $root = Find-TeamRoot $cwd
   if (-not $root) { exit 0 }
+  if (-not (Test-StrictMode $root)) { exit 0 }
 
   $file = $null
   if ($in.tool_input) {
@@ -97,6 +100,13 @@ try {
         [Console]::Error.WriteLine("agent-crew: the lead may not edit $rel (PROJECT.md, settings and hook scripts are changed by the coder). Draft the change in .claude/team/reports/ and delegate it.")
         exit 2
       }
+    }
+    if ($rel -match '(?i)^\.claude/team/state\.md$') {
+      # state.md may not grow past its caps: the lead has to prune it first (shrinking edits always pass).
+      $why = ''
+      try { $why = Get-StateGrowthBlock $realFile $in.tool_input } catch { $why = '' }
+      if ($why) { [Console]::Error.WriteLine($why); exit 2 }
+      exit 0
     }
     if ($rel -match '(?i)^\.claude/team/.+') { exit 0 }
     if (Test-GlobMatch -RelPath $rel -Globs @($project['lead_writable'])) { exit 0 }

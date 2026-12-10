@@ -60,8 +60,10 @@ function Invoke-Check([string[]]$Arguments) {
 function ConvertTo-Slash([string]$p) { return $p.Replace('\', '/') }
 
 # Hermetic: the developer's own settings must not leak into check-team's output.
-$envNames = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_CONFIG_DIR'
+$envNames = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS', 'CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL_FORCE', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'CLAUDE_CONFIG_DIR', 'AGENT_CREW_STRICT_MODE'
 $savedEnv = @{}; foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetEnvironmentVariable($n); [Environment]::SetEnvironmentVariable($n, $null) }
+# Chats: never look up the real Claude Code process from the tests (CI has none, a developer has one).
+$env:AGENT_CREW_CHAT_PROCESS = 'none'
 try {
   # ------------------------------------------------------------------ ledger
   Section 'ledger.ps1'
@@ -170,6 +172,18 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $noAct '.claude\team\roster.md'), "# roster`n`nlast_retro: never`n`n| Agent | Status | Since | Uses |`n|---|---|---|---|`n| lead | kept | - | - |`n| coder | trial | 2026-01-01 | 0 |`n| scout | trial | 01-02 | 0 |`n`n## Retired`n- old-agent`n")
   $r = Invoke-Check @('-Project', $noAct, '-ClaudeHome', (Join-Path $noAct 'claude-home'))
   Check 'a roster without ## Active fails and still reads its table' (($r.Exit -eq 1) -and ($r.Out -match "no '## Active' heading") -and ($r.Out -match '3 agents') -and ($r.Out -match "2 agents are 'trial'") -and ($r.Out -match "'scout' has no valid Since")) $r.Out
+  # routing `current` is always available; transcript retention is reported as INFO.
+  $cur = Join-Path $Work 'currentmodel'
+  Copy-Item -Recurse $ok $cur
+  New-Item -ItemType Directory -Force -Path (Join-Path $cur 'claude-home\team') | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $cur 'claude-home\team\USER.md'), "- Available models: sonnet`n")
+  [System.IO.File]::WriteAllText((Join-Path $cur '.claude\team\routing.md'), "# r`n`n| Job | Model | Effort | Fallback |`n|---|---|---|---|`n| quick fix | current | low | - |`n| design | opus | high | - |`n")
+  $r = Invoke-Check @('-Project', $cur, '-ClaudeHome', (Join-Path $cur 'claude-home'))
+  Check 'check-team: a routing row with model current never warns, other unavailable models still do' (($r.Out -notmatch "row 'quick fix'") -and ($r.Out -match "row 'design'")) $r.Out
+  Check 'check-team: short transcript retention is reported as INFO' ($r.Out -match 'INFO: transcripts are kept 30 \(the default\) days') $r.Out
+  [System.IO.File]::WriteAllText((Join-Path $cur 'claude-home\settings.json'), '{ "cleanupPeriodDays": 180 }')
+  $r = Invoke-Check @('-Project', $cur, '-ClaudeHome', (Join-Path $cur 'claude-home'))
+  Check 'check-team: 90+ days of retention gives no INFO' ($r.Out -notmatch 'transcripts are kept') $r.Out
   # The lead needs Skill in its tools list; the shipped lead.md has it.
   $leadTools = (Get-Content (Join-Path $Root 'agents\lead.md') | Where-Object { $_ -match '^tools:' } | Select-Object -First 1)
   Check 'shipped lead.md allows the Skill tool' ($leadTools -match '\bSkill\b')
@@ -437,6 +451,19 @@ try {
   New-Item -ItemType Directory -Path (Join-Path $proj 'src') | Out-Null
   $pj = ConvertTo-Slash $proj
 
+  # The path guard is optional (off by default): the guard tests below run with it switched on.
+  $env:AGENT_CREW_STRICT_MODE = $null
+  $jsonOff = '{"cwd":"' + $pj + '","hook_event_name":"PreToolUse","tool_name":"Write","agent_type":"lead","tool_input":{"file_path":"' + $pj + '/src/a.txt"}}'
+  $r = Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() $jsonOff
+  Check 'guard: off by default, the lead may edit project files' ($r.Exit -eq 0) $r.Err
+  $pmd = Join-Path $proj '.claude\team\PROJECT.md'
+  $pmdOrig = [System.IO.File]::ReadAllText($pmd)
+  [System.IO.File]::WriteAllText($pmd, ("---`nstrict_mode: true`n" + $pmdOrig.Substring($pmdOrig.IndexOf("`n") + 1)))
+  $r = Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() $jsonOff
+  Check 'guard: strict_mode: true in PROJECT.md switches it on' ($r.Exit -eq 2) ([System.IO.File]::ReadAllText($pmd).Substring(0, 120))
+  [System.IO.File]::WriteAllText($pmd, $pmdOrig)
+  $env:AGENT_CREW_STRICT_MODE = '1'
+
   function Guard($agent, $file, $cwd = $proj, $extra = '') {
     $agentJson = if ($agent) { '"agent_type":"' + $agent + '",' } else { '' }
     $json = '{"cwd":"' + (ConvertTo-Slash $cwd) + '","hook_event_name":"PreToolUse","tool_name":"Write",' + $agentJson + '"tool_input":{"file_path":"' + ($file.Replace('\', '/')) + '"}}'
@@ -623,11 +650,38 @@ try {
   Check 'caps: under the cap is silent' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq ''))
   Add-Content -LiteralPath $state -Value (1..60 | ForEach-Object { "line $_" })
   $r = Caps "$pj/.claude/team/state.md"
-  Check 'caps: over the cap warns with additionalContext and does not block' (($r.Exit -eq 0) -and ($r.Out -match 'additionalContext') -and ($r.Out -match 'cap of 50'))
+  Check 'caps: over the cap warns with additionalContext and does not block' (($r.Exit -eq 0) -and ($r.Out -match 'additionalContext') -and ($r.Out -match 'lines \(cap 50\)'))
   $r = Caps "$pj/src/a.txt"
   Check 'caps: other files are silent' ($r.Out.Trim() -eq '')
   $r = Caps "$pj/.claude/team/reports/a.md"
   Check 'caps: reports are silent' ($r.Out.Trim() -eq '')
+
+  # state.md may not grow past its caps (lead writes only); shrinking is always allowed.
+  function Guard-State([string]$agent, [string]$toolInputJson) {
+    $json = '{"cwd":"' + $pj + '","hook_event_name":"PreToolUse","agent_type":"' + $agent + '","tool_name":"Edit","tool_input":' + $toolInputJson + '}'
+    return Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() $json
+  }
+  $stFile = "$pj/.claude/team/state.md"
+  $overText = [System.IO.File]::ReadAllText($state)
+  $lineCount = $overText.TrimEnd("`r", "`n").Split("`n").Count
+  $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","old_string":"line 60","new_string":"line 60\nline 61"}')
+  Check 'state growth: the lead cannot grow an over-cap state.md, and is told how to prune' (($r.Exit -eq 2) -and ($r.Err -match 'Prune it first') -and ($r.Err -match 'for: \[lead\]') -and ($r.Err -match 'state-archive\.md')) "lines $lineCount; $($r.Err)"
+  $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","old_string":"line 60\n","new_string":"","replace_all":false}')
+  Check 'state growth: a shrinking edit of an over-cap state.md is allowed' ($r.Exit -eq 0) $r.Err
+  $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","content":"# Session state\nshort\n"}')
+  Check 'state growth: a Write that brings it under the caps is allowed' ($r.Exit -eq 0) $r.Err
+  $big = 'x' * 5200
+  $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","content":"# Session state\n' + $big + '\n"}')
+  Check 'state growth: the character cap counts too (few lines, too long)' (($r.Exit -eq 2) -and ($r.Err -match '5000 characters')) $r.Err
+  $r = Guard-State 'lead' ('{"file_path":"' + $stFile + '","old_string":"no such text","new_string":"' + $big + '"}')
+  Check 'state growth: an edit whose old_string is not found is left to the tool (allowed)' ($r.Exit -eq 0) $r.Err
+  $r = Guard-State 'coder' ('{"file_path":"' + $stFile + '","content":"' + $big + '"}')
+  Check 'state growth: only the lead is held to it' ($r.Exit -eq 0) $r.Err
+  $stBackup = [System.IO.File]::ReadAllText($state)
+  [System.IO.File]::WriteAllText($state, "# Session state`n- " + ('y' * 250) + "`n")
+  $r = Caps "$pj/.claude/team/state.md"
+  Check 'caps: a state.md line over 200 characters warns' (($r.Exit -eq 0) -and ($r.Out -match 'over 200 characters')) $r.Out
+  [System.IO.File]::WriteAllText($state, $stBackup)
 
   # pre-compact / post-compact
   $snap = Join-Path $proj '.claude/team/snapshots'
@@ -646,6 +700,12 @@ try {
   $entries = @([regex]::Matches($logText, '(?m)^=== compact ')).Count
   Check 'post-compact: keeps the newest 20 entries' ($entries -eq 20) "found $entries"
   Check 'post-compact: newest kept, oldest dropped' (($logText -match 'summary number 22') -and ($logText -notmatch 'summary number 2\r?\n') -and ($logText -match 'trigger=manual'))
+  $r = Invoke-Script (Join-Path $hooks 'pre-compact.ps1') @() ('{"cwd":"' + $pj + '","hook_event_name":"PreCompact","trigger":"auto"}')
+  Check 'pre-compact (lead): gives summary instructions with the state.md age and a since-state.md section' (($r.Exit -eq 0) -and ($r.Out -match 'summary instructions') -and ($r.Out -match 'running agents') -and ($r.Out -match 'state\.md: \d+ lines \(cap 50\)') -and ($r.Out -match "Since state\.md was last written")) $r.Out
+  $j = '{"cwd":"' + $pj + '","hook_event_name":"PostCompact","trigger":"auto","agent_type":"coder","agent_id":"zz9","compact_summary":"' + ('x' * 9000) + '"}'
+  [void](Invoke-Script (Join-Path $hooks 'post-compact.ps1') @() $j)
+  $logText = Get-Content -Raw $log
+  Check 'post-compact: marks a subagent compaction and cuts a long summary' (($logText -match 'trigger=auto agent=coder-zz9 ===') -and ($logText -match 'cut at 8000 characters') -and ($logText -notmatch ('x' * 8001)) -and ($logText -match 'trigger=manual lead ===')) ''
   $r = Invoke-Script (Join-Path $hooks 'pre-compact.ps1') @() ('{"cwd":"' + (ConvertTo-Slash $Work) + '"}')
   Check 'pre/post-compact without .claude/team are no-ops' (($r.Exit -eq 0) -and -not (Test-Path (Join-Path $Work 'snapshots')))
 
@@ -677,18 +737,24 @@ try {
   $oldf = Join-Path $proj '.claude/team/agent-state/coder-old.md'
   [System.IO.File]::WriteAllText($oldf, 'old')
   (Get-Item -LiteralPath $oldf).LastWriteTime = (Get-Date).AddDays(-8)
+  $archDir = Join-Path $proj '.claude/team/agent-state/_archive'
+  New-Item -ItemType Directory -Force -Path $archDir | Out-Null
+  $archOld = Join-Path $archDir 'coder-arch-old.md'; $archNew = Join-Path $archDir 'coder-arch-new.md'
+  [System.IO.File]::WriteAllText($archOld, 'old'); [System.IO.File]::WriteAllText($archNew, 'new')
+  (Get-Item -LiteralPath $archOld).LastWriteTime = (Get-Date).AddDays(-8)
 
   # session-start
   function Start-Hook($source, $cwd = $pj) {
     return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"SessionStart","source":"' + $source + '"}')
   }
   $r = Start-Hook 'compact'
-  Check 'session-start compact: prints state.md and says it is authoritative' (($r.Out -match 'authoritative') -and ($r.Out -match 'Session state'))
+  Check 'session-start compact: prints state.md as the base, the newer summary part wins, rewrite it now' (($r.Out -match 'state\.md is the base') -and ($r.Out -match 'newer and wins') -and ($r.Out -match 'edit state\.md so it is current') -and ($r.Out -match 'last written') -and ($r.Out -match 'Session state')) $r.Out
   # state.md is over its cap here (the caps test added 60 lines): startup must ask for the retro.
   $marker = Join-Path $proj '.claude/team/.last-retro'
   $r = Start-Hook 'startup'
   Check 'session-start startup: retro never ran' ($r.Out -match 'crew-retro' -and $r.Out -match 'never ran')
   Check 'agent state: session-start prunes state files older than 7 days, keeps fresh ones' ((-not (Test-Path -LiteralPath $oldf)) -and (Test-Path -LiteralPath $stf))
+  Check 'agent state: session-start also prunes agent-state/_archive' ((-not (Test-Path -LiteralPath $archOld)) -and (Test-Path -LiteralPath $archNew))
   Set-Content -LiteralPath $marker -Value (Get-Date).ToString('o')
   $r = Start-Hook 'startup'
   Check 'session-start startup: over-cap file asks for the retro' ($r.Out -match 'crew-retro' -and $r.Out -match 'state\.md has')
@@ -737,7 +803,7 @@ try {
   $r = Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $shj + '","hook_event_name":"SessionStart","source":"startup"}') -Utf8
   Check 'shared notes: session-start writes UTF-8, non-ASCII text intact' ($r.Out -match [regex]::Escape($nonAscii)) $r.Out
   $r = Start-Hook 'compact' $shj
-  Check 'shared notes: ... also after a compaction' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'authoritative')) $r.Out
+  Check 'shared notes: ... also after a compaction' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'state\.md is the base')) $r.Out
 
   # state-upkeep (UserPromptSubmit): a reminder every N-th prompt of a session, with the flagged memories and state files.
   $su = Join-Path $Work 'upkeepproj'
@@ -751,30 +817,115 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $su '.claude/agent-memory/big/MEMORY.md'), (($bigLines -join "`n") + "`n"))
   [System.IO.File]::WriteAllText((Join-Path $su '.claude/agent-memory/small/MEMORY.md'), "- one general rule, see https://example.com/a/b`n")
   foreach ($n in 'coder-old111.md', 'coder-run999.md', 'coder-new222.md') { [System.IO.File]::WriteAllText((Join-Path $suT "agent-state/$n"), 'x') }
+  [System.IO.File]::WriteAllText((Join-Path $suT 'agent-state/coder-run999.md'), "Goal: x`nNext: done`n")
   foreach ($n in 'coder-old111.md', 'coder-run999.md') { (Get-Item -LiteralPath (Join-Path $suT "agent-state/$n")).LastWriteTime = (Get-Date).AddDays(-3) }
   $suj = ConvertTo-Slash $su
   function Up-Hook([string]$sid, [string]$cwd = $suj) {
     return Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"UserPromptSubmit","session_id":"' + $sid + '","prompt":"hi"}')
   }
-  $quiet = $true
-  foreach ($i in 1..4) { $r = Up-Hook 's1'; if (($r.Exit -ne 0) -or ($r.Out.Trim() -ne '')) { $quiet = $false } }
-  Check 'state-upkeep: prompts 1-4 print nothing and exit 0' $quiet
+  # The fixture has open problems (an agent done but listed, one working but unlisted): plain prompts carry only the
+  # short nag, the full reminder comes every 5th prompt.
+  function Is-Full($r) { return ($r.Out -match 'state upkeep \(prompt') }
+  $quiet = $true; $nagged = $true
+  foreach ($i in 1..4) { $r = Up-Hook 's1'; if (($r.Exit -ne 0) -or (Is-Full $r)) { $quiet = $false }; if ($r.Out -notmatch 'still open') { $nagged = $false } }
+  Check 'state-upkeep: prompts 1-4 give no full reminder, only the short nag about open problems' ($quiet -and $nagged)
   $r = Up-Hook 's1'
   $uj = $null; try { $uj = $r.Out | ConvertFrom-Json } catch { }
   $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
   Check 'state-upkeep: prompt 5 prints valid UserPromptSubmit JSON' (($r.Exit -eq 0) -and $uj -and ($uj.hookSpecificOutput.hookEventName -eq 'UserPromptSubmit') -and ($uc.Length -gt 100)) $r.Out
-  Check 'state-upkeep: text stays under 1200 characters and is pure ASCII JSON' (($uc.Length -le 1200) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) "$($uc.Length)"
-  Check 'state-upkeep: names state.md, its line count against the cap, updated value and hours since the edit' (($uc -match 'EDIT \.claude/team/state\.md') -and ($uc -match 'Now: 4 lines \(cap 50\), updated: 2026-12-01, last edit 30 h ago')) $uc
+  Check 'state-upkeep: text stays under 1500 characters and is pure ASCII JSON' (($uc.Length -le 1500) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) "$($uc.Length)"
+  Check 'state-upkeep: names state.md, its line count against the cap, updated value and hours since the edit' (($uc -match 'EDIT \.claude/team/state\.md') -and ($uc -match 'Now: 4 lines \(cap 50\), \d+ chars \(cap 5000\), updated: 2026-12-01, last edit 30 h ago')) $uc
   Check 'state-upkeep: flags the oversize memory with old dates and absolute paths, not the small one' (($uc -match 'big: 70 lines, 9 dated >14d, 9 abs paths') -and ($uc -notmatch 'small')) $uc
-  Check 'state-upkeep: lists the idle agent-state file, not the running or the fresh one' (($uc -match 'agent-state files: 3') -and ($uc -match 'coder-old111\.md') -and ($uc -notmatch 'coder-run999') -and ($uc -notmatch 'coder-new222')) $uc
+  Check 'state-upkeep: lists the idle agent-state file, not the running or the fresh one' (($uc -match 'agent-state files: 3') -and ($uc -match 'not running: coder-old111\.md') -and ($uc -notmatch 'not running: [^.]*(coder-run999|coder-new222)')) $uc
+  Check 'state-upkeep: flags a state file whose Next is done but is still in state.md' ($uc -match 'Done but still in state\.md: coder-run999\.md') $uc
+  Check 'state-upkeep: flags a fresh working state file missing from state.md' ($uc -match 'Working but missing from state\.md: coder-new222\.md') $uc
+  Check 'state-upkeep: says rules and must-not-forget facts do not belong in state.md' ($uc -match 'shared note for \[lead\]') $uc
   Check 'state-upkeep: asks for one short line to the user' ($uc -match 'ONE short line') $uc
+  # A state.md that mentions only the first 8 characters of a long agent id still counts as running.
+  $longId = Join-Path $suT 'agent-state/coder-abcdef1234567890.md'
+  [System.IO.File]::WriteAllText($longId, 'x'); (Get-Item -LiteralPath $longId).LastWriteTime = (Get-Date).AddDays(-3)
+  [System.IO.File]::AppendAllText($suState, "- coder abcdef12 still working`n")
+  $idleScript = Join-Path $Work 'idle-probe.ps1'
+  [System.IO.File]::WriteAllText($idleScript, ". '" + (Join-Path $hooks 'crew-common.ps1') + "'`n(Get-IdleAgentStateFiles '" + $suT + "').Idle -join ','`n")
+  $r = Invoke-Script $idleScript
+  Check 'state-upkeep: a shortened agent id in state.md counts as running' (($r.Out -notmatch 'abcdef1234567890') -and ($r.Out -match 'coder-old111')) $r.Out
+  Remove-Item -LiteralPath $longId -Force
+
+  # agent-return (PostToolUse Agent|Task, the lead only)
+  function Ret-Hook([string]$json) { return Invoke-Script (Join-Path $hooks 'agent-return.ps1') @() $json }
+  $r = Ret-Hook ('{"cwd":"' + $suj + '","hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"subagent_type":"coder","description":"fix the parser"},"tool_response":{"content":[{"type":"text","text":"done"}]}}')
+  $rj = $null; try { $rj = $r.Out | ConvertFrom-Json } catch { }
+  $rc = if ($rj) { [string]$rj.hookSpecificOutput.additionalContext } else { '' }
+  Check 'agent-return: a returned subagent reminds the lead to update state.md, with its age' (($r.Exit -eq 0) -and ($rj.hookSpecificOutput.hookEventName -eq 'PostToolUse') -and ($rc -match "coder \('fix the parser'\) returned") -and ($rc -match 'remove it from Running agents') -and ($rc -match 'state\.md: \d+ lines \(cap 50\)')) $r.Out
+  $r = Ret-Hook ('{"cwd":"' + $suj + '","hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"subagent_type":"scout"},"tool_response":{"status":"async_launched","agentId":"q1"}}')
+  Check 'agent-return: a background launch asks to add it to Running agents' (($r.Out -match 'started in the background') -and ($r.Out -match 'Add it to Running agents')) $r.Out
+  $r = Ret-Hook ('{"cwd":"' + $suj + '","hook_event_name":"PostToolUse","tool_name":"Agent","agent_id":"sub1","agent_type":"coder","tool_input":{"subagent_type":"scout"},"tool_response":"x"}')
+  Check 'agent-return: an Agent call made inside a subagent is ignored' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq '')) $r.Out
+  $r = Ret-Hook ('{"cwd":"' + (ConvertTo-Slash $Work) + '","hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"subagent_type":"coder"},"tool_response":"x"}')
+  Check 'agent-return: no-op without .claude/team' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq '')) $r.Out
+  $r = Ret-Hook 'not json'
+  Check 'agent-return: invalid stdin fails open' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq '')) $r.Out
+
+  # chats: several lead sessions in one project (chat files, status, board messages, orphan tasks, session-end)
+  $ch = Join-Path $Work 'chatproj'
+  $chT = Join-Path $ch '.claude/team'
+  New-Item -ItemType Directory -Force -Path $chT, (Join-Path $ch '.git') | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $chT 'state.md'), "# Session state (shared board)`n## Open tasks`n- [ ] write the parser, owner: bbbb2222`n- [ ] docs, owner: cccc3333`n## Messages`n- @aaaa1111 from cccc3333: please run the tests`nupdated: now`n")
+  $chj = ConvertTo-Slash $ch
+  function Chat-Start([string]$sid, [string]$source = 'startup') {
+    return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"SessionStart","source":"' + $source + '","session_id":"' + $sid + '"}')
+  }
+  [void](Chat-Start 'bbbb2222-0000-0000')
+  [void](Chat-Start 'cccc3333-0000-0000')
+  [System.IO.File]::WriteAllText((Join-Path $chT 'chats/cccc3333.md'), "# Chat cccc3333`n## Goal`nwriting the user docs`n")
+  # bbbb2222 ended (SessionEnd); cccc3333 was last seen an hour ago (idle)
+  $r = Invoke-Script (Join-Path $hooks 'session-end.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"SessionEnd","session_id":"bbbb2222-0000-0000","reason":"logout"}')
+  $bInfo = Get-Content -Raw (Join-Path $chT 'chats/bbbb2222.json') | ConvertFrom-Json
+  Check 'chats: session-end marks the chat closed with its reason' (($r.Exit -eq 0) -and $bInfo.ended -and ($bInfo.end_reason -eq 'logout')) ($bInfo | ConvertTo-Json -Compress)
+  $cInfoPath = Join-Path $chT 'chats/cccc3333.json'
+  $cInfo = Get-Content -Raw $cInfoPath | ConvertFrom-Json
+  $cInfo.last_seen = (Get-Date).ToUniversalTime().AddHours(-1).ToString('yyyy-MM-ddTHH:mm:ssZ')
+  [System.IO.File]::WriteAllText($cInfoPath, ($cInfo | ConvertTo-Json))
+  $r = Chat-Start 'aaaa1111-0000-0000'
+  Check 'chats: a new chat learns its id and that it must create its chat file' (($r.Out -match 'this chat is aaaa1111') -and ($r.Out -match 'chats/aaaa1111\.md') -and ($r.Out -match 'create it now from templates/chat\.md')) $r.Out
+  Check 'chats: the other chats are listed with status and goal' (($r.Out -match 'bbbb2222 closed') -and ($r.Out -match 'cccc3333 idle') -and ($r.Out -match 'writing the user docs')) $r.Out
+  Check 'chats: messages for this chat and tasks of closed chats are shown' (($r.Out -match 'Messages for you') -and ($r.Out -match 'please run the tests') -and ($r.Out -match 'owned by a closed chat') -and ($r.Out -match 'write the parser') -and ($r.Out -notmatch '- \[ \] docs')) $r.Out
+  Check 'chats: the chats folder is gitignored' ((Get-Content -Raw (Join-Path $ch '.gitignore')) -match '\.claude/team/chats/') ''
+  # every prompt nags while something is wrong (here: a message and a missing chat file), the user is not asked
+  $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}')
+  Check 'chats: state-upkeep nags on a plain prompt while a problem is open' (($r.Out -match 'still open') -and ($r.Out -match 'message\(s\) for you') -and ($r.Out -match 'chats/aaaa1111\.md is missing') -and ($r.Out -match 'do not ask the user')) $r.Out
+  [System.IO.File]::WriteAllText((Join-Path $chT 'chats/aaaa1111.md'), "# Chat aaaa1111`n## Goal`ntests`n")
+  [System.IO.File]::WriteAllText((Join-Path $chT 'state.md'), "# Session state (shared board)`n## Open tasks`n- [ ] docs, owner: cccc3333`nupdated: now`n")
+  $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}')
+  Check 'chats: once fixed, a plain prompt is quiet again' ($r.Out.Trim() -eq '') $r.Out
+  $r = Ret-Hook ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","session_id":"aaaa1111-0000-0000","tool_name":"Agent","tool_input":{"subagent_type":"coder"},"tool_response":"done"}')
+  Check 'chats: agent-return points at this chat file' ($r.Out -match 'chats/aaaa1111\.md \(your chat file\)') $r.Out
+  $aInfo = Get-Content -Raw (Join-Path $chT 'chats/aaaa1111.json') | ConvertFrom-Json
+  Check 'chats: prompts and agent returns refresh last_seen' (((Get-Date).ToUniversalTime() - [datetime]::Parse([string]$aInfo.last_seen, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)).TotalMinutes -lt 5) ($aInfo | ConvertTo-Json -Compress)
+  $cf = Join-Path $chT 'chats/aaaa1111.md'
+  [System.IO.File]::WriteAllText($cf, (((1..45) | ForEach-Object { "- step $_" }) -join "`n"))
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"' + $chj + '/.claude/team/chats/aaaa1111.md"}}')
+  Check 'chats: check-caps warns about a chat file over its caps' ($r.Out -match 'chats/aaaa1111\.md has 45 lines') $r.Out
+  # a closed chat not seen for 4 days is archived at the next start
+  $bInfo.last_seen = (Get-Date).ToUniversalTime().AddDays(-4).ToString('yyyy-MM-ddTHH:mm:ssZ')
+  [System.IO.File]::WriteAllText((Join-Path $chT 'chats/bbbb2222.json'), ($bInfo | ConvertTo-Json))
+  [void](Chat-Start 'aaaa1111-0000-0000' 'resume')
+  Check 'chats: an old closed chat moves to chats/_archive' ((Test-Path (Join-Path $chT 'chats/_archive/bbbb2222.json')) -and -not (Test-Path (Join-Path $chT 'chats/bbbb2222.json')) -and (Test-Path (Join-Path $chT 'chats/cccc3333.json'))) ''
+  $r = Chat-Start 'aaaa1111-0000-0000' 'compact'
+  Check 'chats: after a compaction the chat file is printed with the board' (($r.Out -match 'chats/aaaa1111\.md \(this chat\)') -and ($r.Out -match 'step 45') -and ($r.Out -match 'shared board')) $r.Out
+  $r = Invoke-Script (Join-Path $hooks 'pre-compact.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PreCompact","trigger":"auto","session_id":"aaaa1111-0000-0000"}')
+  Check 'chats: pre-compact names the chat file and snapshots it' (($r.Out -match "this chat's file \.claude/team/chats/aaaa1111\.md") -and (@(Get-ChildItem (Join-Path $chT 'snapshots') -Filter 'chat-aaaa1111-*.md').Count -eq 1)) $r.Out
+  # strict mode is announced to the lead at start
+  [System.IO.File]::WriteAllText((Join-Path $chT 'PROJECT.md'), "---`nstrict_mode: true`n---`n# P`n")
+  $r = Chat-Start 'aaaa1111-0000-0000' 'resume'
+  Check 'strict mode: session-start tells the lead it only orchestrates' ($r.Out -match 'strict mode is on') $r.Out
   Check 'state-upkeep: counter file written and gitignored' ((Test-Path -LiteralPath (Join-Path $suT '.state-upkeep.json')) -and ((Get-Content -Raw (Join-Path $su '.gitignore')) -match '(?m)^\.claude/team/\.state-upkeep\.json\r?$'))
   $quiet = $true
-  foreach ($i in 6..9) { $r = Up-Hook 's1'; if ($r.Out.Trim() -ne '') { $quiet = $false } }
+  foreach ($i in 6..9) { $r = Up-Hook 's1'; if (Is-Full $r) { $quiet = $false } }
   $r = Up-Hook 's1'
   Check 'state-upkeep: silent on prompts 6-9, again on prompt 10' ($quiet -and ($r.Out -match 'UserPromptSubmit'))
   $r = Up-Hook 's2'
-  Check 'state-upkeep: another session has its own counter' ($r.Out.Trim() -eq '')
+  Check 'state-upkeep: another session has its own counter' (-not (Is-Full $r))
   # at most 20 sessions are kept (the newest)
   $many = [ordered]@{}
   foreach ($i in 1..25) { $many["old$i"] = [ordered]@{ n = 1; t = ('2026-01-{0:00}T00:00:00Z' -f $i) } }
@@ -785,13 +936,13 @@ try {
   # session.json state_upkeep_every: 2 = every second prompt, 0 = off, junk = default 5
   [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": 2 }')
   $r1 = Up-Hook 'e2'; $r2 = Up-Hook 'e2'
-  Check 'state-upkeep: state_upkeep_every 2 reminds on the second prompt' (($r1.Out.Trim() -eq '') -and ($r2.Out -match 'every 2'))
+  Check 'state-upkeep: state_upkeep_every 2 reminds on the second prompt' ((-not (Is-Full $r1)) -and ($r2.Out -match 'every 2'))
   [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": 0 }')
   $r = Up-Hook 'e0'; $r = Up-Hook 'e0'
   Check 'state-upkeep: state_upkeep_every 0 switches it off' ($r.Out.Trim() -eq '')
   [System.IO.File]::WriteAllText((Join-Path $suT 'session.json'), '{ "state_upkeep_every": "often" }')
   $r1 = Up-Hook 'ej'; $r2 = Up-Hook 'ej'
-  Check 'state-upkeep: an unusable state_upkeep_every falls back to 5' (($r1.Out.Trim() -eq '') -and ($r2.Out.Trim() -eq ''))
+  Check 'state-upkeep: an unusable state_upkeep_every falls back to 5' ((-not (Is-Full $r1)) -and (-not (Is-Full $r2)))
   Remove-Item -LiteralPath (Join-Path $suT 'session.json')
   $r = Up-Hook 'x' (ConvertTo-Slash $Work)
   Check 'state-upkeep without .claude/team is silent' (($r.Exit -eq 0) -and ($r.Out.Trim() -eq ''))
@@ -803,7 +954,7 @@ try {
   $r1 = Up-Hook 'many'; $r2 = Up-Hook 'many'; $r3 = Up-Hook 'many'; $r4 = Up-Hook 'many'; $r5 = Up-Hook 'many'
   $uj = $null; try { $uj = $r5.Out | ConvertFrom-Json } catch { }
   $uc = if ($uj) { [string]$uj.hookSpecificOutput.additionalContext } else { '' }
-  Check 'state-upkeep: dozens of flagged items are cut to "+N more" and the text stays under 1200 characters' (($uc.Length -gt 0) -and ($uc.Length -le 1200) -and ($uc -match '\+\d+ more') -and ($uc -match 'ONE short line')) "$($uc.Length)"
+  Check 'state-upkeep: dozens of flagged items are cut to "+N more" and the text stays under 2000 characters' (($uc.Length -gt 0) -and ($uc.Length -le 2000) -and ($uc -match '\+\d+ more') -and ($uc -match 'ONE short line')) "$($uc.Length)"
   [System.IO.File]::WriteAllText((Join-Path $suT 'state-history.md'), "old lines`n")
   $r1 = Up-Hook 'arch'; $r2 = Up-Hook 'arch'; $r3 = Up-Hook 'arch'; $r4 = Up-Hook 'arch'; $r5 = Up-Hook 'arch'
   Check 'state-upkeep: an existing state-*.md next to state.md is named as the archive' ($r5.Out -match '\(state-history\.md\)') $r5.Out
@@ -1177,6 +1328,7 @@ try {
   }
 
   # ------------------------------------------------------------------ agent-context
+  $env:AGENT_CREW_STRICT_MODE = $null
   Section 'agent-context.ps1'
   $axProj = Join-Path $Work 'ax proj'
   $axHome = Join-Path $Work 'axhome'
@@ -1252,13 +1404,15 @@ try {
   Check 'runtime payload installed' ((Test-Path "$home1\agent-crew\hooks\guard-paths.ps1") -and (Test-Path "$home1\agent-crew\hooks\ram-guard.ps1") -and (Test-Path "$home1\agent-crew\data\ram-guard.json") -and (Test-Path "$home1\agent-crew\scripts\ledger.ps1") -and (Test-Path "$home1\agent-crew\VERSION") -and (Test-Path "$home1\agent-crew\installed.json"))
   Check 'USER.md copied when missing' (Test-Path "$home1\team\USER.md")
   Check 'agents: scout has omitClaudeMd and maxTurns, optimizer and catalog reviewer have maxTurns (runaway guards)' (((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^omitClaudeMd: true\r?$') -and ((Get-Content -Raw "$Root\agents\scout.md") -match '(?m)^maxTurns: \d+') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^maxTurns: \d+') -and ((Get-Content -Raw "$Root\catalog\reviewer.md") -match '(?m)^maxTurns: \d+'))
+  $env:AGENT_CREW_STRICT_MODE = '1'
   Check 'optimizer: opus/high, 150000 window, report-only in the guard' (((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^model: opus\r?$') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^effort: high\r?$') -and ((Get-Content -Raw "$Root\agents\optimizer.md") -match '(?m)^autoCompactWindow: 150000\r?$') -and ((Guard 'optimizer' "$pj/src/a.txt").Exit -eq 2) -and ((Guard 'optimizer' "$pj/.claude/team/reports/x-optimizer.md").Exit -eq 0))
+  $env:AGENT_CREW_STRICT_MODE = $null
   Check 'agents carry no hooks front matter and no tokens (the guard is registered once, in settings.json)' (-not (Select-String -Path "$home1\agents\*.md" -Pattern '^hooks:|@@HOOK' -Quiet))
   Check 'a backup of settings.json was made' (@(Get-ChildItem $home1 -Filter 'settings.json.bak-*').Count -eq 1)
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
   Check 'settings: own keys kept' (($s.model -eq 'opus') -and ($s.other.keep -eq 'me'))
   Check 'settings: user hook kept' (@($s.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Bash' -and $_.hooks[0].command -eq 'echo mine' }).Count -eq 1)
-  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PostToolUse', 'check-caps'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'))) {
+  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PostToolUse', 'check-caps'), @('PostToolUse', 'agent-return'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'), @('SubagentStart', 'subagent-start'))) {
     $n = @(@($s.hooks.($hk[0])) | ForEach-Object { @($_.hooks) } | Where-Object { $_.command -match [regex]::Escape("$home1" + [char]92 + 'agent-crew') -and $_.command -match [regex]::Escape($hk[1] + '.ps1') }).Count
     Check "settings: exactly one $($hk[0]) entry for $($hk[1])" ($n -eq 1) "found $n"
   }
@@ -1277,8 +1431,10 @@ try {
   Check '... and reports nothing new' ($r.Out -match '0 new')
 
   # the installed hook runs from the installed copy
+  $env:AGENT_CREW_STRICT_MODE = '1'
   $r = Invoke-Script "$home1\agent-crew\hooks\guard-paths.ps1" @() ('{"cwd":"' + $pj + '","agent_type":"lead","tool_input":{"file_path":"' + $pj + '/src/a.txt"}}')
   Check 'installed copy of a hook works' ($r.Exit -eq 2)
+  $env:AGENT_CREW_STRICT_MODE = $null
 
   # -Update: an edited file gets a .new, an untouched file is updated, USER.md is never touched
   $edited = "$home1\agents\coder.md"
@@ -1411,7 +1567,9 @@ try {
   # ... while a real project team folder below that home still works
   New-Item -ItemType Directory -Path "$newproj\.claude\team" -Force | Out-Null
   $json = '{"cwd":"' + $np + '","agent_type":"lead","tool_input":{"file_path":"' + $np + '/src/a.txt"}}'
+  $env:AGENT_CREW_STRICT_MODE = '1'
   Check 'a real .claude/team in the project is found again' ((Invoke-Script "$fhHooks\guard-paths.ps1" @() $json).Exit -eq 2)
+  $env:AGENT_CREW_STRICT_MODE = $null
 }
 finally {
   # Junctions first, so recursive removal never follows them.

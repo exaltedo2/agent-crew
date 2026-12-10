@@ -1,20 +1,23 @@
-<!-- Not a log: delete finished items. Cap: 50 lines. The lead updates this file when an agent
-is launched, when one returns, when a decision is made and when a task is finished.
-After a compaction this file is authoritative for open tasks and running agents. -->
+<!-- The shared board of the project: every lead chat reads and writes it. Not a log: delete finished items.
+Caps: 50 lines and 5000 characters, one item per line under 200 characters. Only the CURRENT situation lives here:
+rules, lasting decisions and must-not-forget facts go to a shared note .claude/team/shared/<topic>.md with
+for: [lead] (printed at every start and after each compaction); finished items go to state-archive.md or are deleted.
+Each chat's own work and running agents live in .claude/team/chats/<chat-id>.md, not here.
+After a compaction this file is the base; the summary's newer part wins, then rewrite this file. -->
 
-# Session state
+# Session state (shared board)
 
 ## Goal
 
-<!-- one or two lines -->
+<!-- the project's current goal, one or two lines -->
 
 ## Open tasks
 
-<!-- - [ ] task, owner agent, branch/PR -->
+<!-- - [ ] task, owner: <chat-id>, branch/PR   (no owner: free for any chat to take) -->
 
-## Running agents
+## Messages
 
-<!-- | agent id | task | report path (absolute) | -->
+<!-- between chats: - @<chat-id> from <chat-id>: text. The receiver deletes the line once handled. -->
 
 ## Pending hire
 

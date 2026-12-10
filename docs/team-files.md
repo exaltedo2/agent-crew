@@ -9,7 +9,8 @@ Back to the [README](../README.md).
 | `PROJECT.md` | written by the coder, never by the lead. Front matter (`agent_crew_version`, `lead_writable` (default empty), `direct_to_main`, `report_only_agents`, optional `team_autonomy: ask`) + Context, Commands, Hazards, Conventions, Decision policy, Lead may run | |
 | `routing.md` | model and effort per job, Evidence, Learned rules | 150 lines |
 | `roster.md` | active agents (why, evidence, trial/kept, uses, hire date for trials, retire criterion), retired | 80 lines |
-| `state.md` | goal, open tasks, running agents, pending decisions, index. Not a log. | 50 lines |
+| `state.md` | the shared board of all lead chats: goal, open tasks with `owner: <chat-id>`, messages between chats (`@<chat-id>`), pending decisions, index. Not a log. | 50 lines, 5000 characters |
+| `chats/<chat-id>.md` | one lead chat's own state: goal, current work, running agents, next steps (template `templates/chat.md`); `chats/<chat-id>.json` next to it is kept by the hooks (gitignored) | 40 lines, 4000 characters |
 | `roles/<agent>.md` | optional rule addendum for one agent | |
 | `shared/<topic>.md` | knowledge several agents need, kept once (see [Shared notes](#shared-notes)); `shared/README.md` explains the format | `for: [all]` 60 lines in total, 150 per agent |
 | `session.json` | the lead's compact window and per-agent windows (gitignored), see [Context windows](context-windows.md) | |

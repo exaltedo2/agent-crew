@@ -39,7 +39,7 @@ Do not run the checks now. Do not edit project files.
 2. How is correctness checked (which of the found commands, anything checked by hand)?
 3. Which areas are risky or must never be touched without asking?
 4. Which languages: chat with you, repository content (code, comments, commits, docs)?
-5. Who approves and merges changes (agents never merge), and may anything go straight to
+5. Who approves and merges changes (by default the user merges), and may anything go straight to
    the default branch (for example a roadmap file)?
 
 Keep `~/.claude/team/USER.md` in mind: it already answers the chat language and attribution.
@@ -66,7 +66,7 @@ every role in it starts as `kept` (the `trial` status is for later hires by `cre
 
 ## 4. Write `.claude/team/`
 
-The lead writes the files that are its own (a hook blocks the file-edit tools elsewhere):
+The lead writes its own team files itself:
 - `session.json` from `$CREW/templates/session.json`: the lead's own compact window. Pick `lead_compact_window`
   (tokens) from the project and give a one-line `reason`. Recommended start: 250000-400000 (smaller repo and
   short tasks 250000, typical 300000, large repo with long design discussions 400000). There is no upper bound:
@@ -75,7 +75,9 @@ The lead writes the files that are its own (a hook blocks the file-edit tools el
   or when the user asks. In the final report name the value and say the user can ask for another (e.g. 1M).
 - `routing.md` from `$CREW/templates/routing.md`; delete table rows for agents that are not in the roster.
 - `roster.md` from the template: only the agents of the roster, all with status `kept`, `Since` `-` and Evidence `user-approved`.
-- `state.md` from the template, with the Goal filled and `updated:` set to the current time.
+- `state.md` from the template (the shared board of all lead chats), with the Goal filled and `updated:` set to the
+  current time. Your own chat file `chats/<chat-id>.md` comes from `templates/chat.md` (the session-start hook
+  tells you your chat id).
 - `.last-retro` containing the current ISO timestamp (so the retro is not due at once).
 - `shared/README.md` from `$CREW/templates/shared-README.md` (the format of shared notes; no notes yet).
   Facts several agents will need (for example a hazard every agent must respect) go into
@@ -94,7 +96,8 @@ into `.claude/team/`, delete the folder, and in so many words to add `crew-boots
 `.gitignore` (the lead does not write `.gitignore` itself) or delete the folder before any commit; or hand the placement to the `coder` with the absolute draft paths, as for
 the files below.
 
-The lead may NOT write `PROJECT.md`, `.claude/settings.local.json` or `.gitignore`. Instead it
+`PROJECT.md`, `.claude/settings.local.json` and `.gitignore` are repository files, so by default they go
+through a pull request (the user sees and approves them). The lead
 drafts them into `.claude/team/reports/bootstrap-PROJECT.md`, `bootstrap-settings.local.json`
 and `bootstrap-gitignore.txt`, then gives one `coder` job (sonnet/low) with the absolute draft
 paths to put them in place on a branch with a pull request (`PROJECT.md` is committed; the
@@ -118,6 +121,7 @@ paths to put them in place on a branch with a pull request (`PROJECT.md` is comm
 .claude/team/.last-retro
 .claude/team/.state-upkeep.json
 .claude/team/agent-state/
+.claude/team/chats/
 ```
 
 Copy each chosen catalog agent unchanged from `$CREW/catalog/<name>.md` to the project's
@@ -132,5 +136,5 @@ The new agents and skills load only when a session starts: tell the user to rest
 session (a resumed session also reloads) before relying on the team.
 
 Tell the user in at most 8 lines: what was created, the roster, the commands you put into
-PROJECT.md, what you guessed, and the suggestion to paste
-`$CREW/templates/compact-instructions.md` into the project's `CLAUDE.md` (a coder job).
+PROJECT.md, what you guessed (including the compact window, which the user may change), and that the
+hooks keep `state.md` current: if the lead starts to forget things, ask it to update `state.md`.
