@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
   SessionStart hook. Whatever it prints on stdout is added to Claude's context.
-  - source "compact": prints state.md and says it is authoritative over the summary.
+  - source "compact": prints state.md and tells the lead to merge it with the summary's newer part
+    ("Since state.md was last written", asked for by the pre-compact hook) and to rewrite state.md at once.
   - source startup/resume/clear: says "run the crew-retro skill now" when .last-retro is
     missing or older than 7 days or a capped team file is over its cap; says so when
     PROJECT.md agent_crew_version differs from the installed VERSION.
@@ -27,15 +28,47 @@ try {
   if (-not $root) { exit 0 }
   $team = Join-Path $root '.claude/team'
   $source = if ($in -and $in.source) { [string]$in.source } else { 'startup' }
+  $sid = if ($in -and $in.PSObject.Properties['session_id'] -and $in.session_id) { [string]$in.session_id } else { '' }
+  # This chat: register it (process id, last seen); closed chats not seen for days go to chats/_archive/.
+  $chat = ''
+  try { $chat = Register-Chat $team $sid } catch { }
+  if ($source -ne 'compact') { try { Move-OldChats $team } catch { } }
+  $chatBrief = ''
+  try { $chatBrief = Get-ChatBrief $team $chat } catch { }
+
+  # A normal session (not `claude --agent lead`) is the lead too: give it the lead's instructions, at start and
+  # again after every compaction (an --agent session has them as its system prompt; here the summary would drop them).
+  $isSubagent = ($in -and $in.PSObject.Properties['agent_id'] -and $in.agent_id)
+  if (-not $isSubagent -and (Get-AgentName $(if ($in) { $in.agent_type } else { $null })) -ne 'lead') {
+    $lead = ''
+    try { $lead = Get-LeadInstructions $root } catch { }
+    if ($lead) {
+      Write-Output 'agent-crew: this chat is the lead of the project''s agent team (a normal session works exactly like `claude --agent lead`). Your instructions, from the lead agent file:'
+      Write-Output '----- lead instructions -----'
+      Write-Output $lead
+      Write-Output '----- end of lead instructions -----'
+    }
+  }
 
   if ($source -eq 'compact') {
     $state = Join-Path $team 'state.md'
-    Write-Output 'agent-crew: this session was just compacted. .claude/team/state.md is authoritative over the compaction summary for open tasks and running agents; re-read it before acting.'
+    $fresh = ''
+    try { $fresh = Get-StateFreshness $team } catch { }
+    Write-Output ('agent-crew: this session was just compacted. Rebuild your picture from the files below plus the summary: state.md is the base, together with this chat''s file, for open tasks, running agents and decisions; what the summary says happened after state.md was last written (its "Since state.md was last written" section) is newer and wins. Before anything else, in this reply, edit state.md so it is current again, and your chat file (do not append; refresh updated:). ' + $fresh)
     if (Test-Path -LiteralPath $state -PathType Leaf) {
-      Write-Output '----- .claude/team/state.md -----'
+      Write-Output '----- .claude/team/state.md (shared board) -----'
       Write-Output ([System.IO.File]::ReadAllText($state))
       Write-Output '----- end of state.md -----'
     }
+    if ($chat) {
+      $cf = Get-ChatStatePath $team $chat
+      if (Test-Path -LiteralPath $cf -PathType Leaf) {
+        Write-Output "----- .claude/team/chats/$chat.md (this chat) -----"
+        Write-Output ([System.IO.File]::ReadAllText($cf))
+        Write-Output '----- end of chat file -----'
+      }
+    }
+    if ($chatBrief) { Write-Output $chatBrief }
     Write-LeadSharedNotes $team
     exit 0
   }
@@ -60,6 +93,8 @@ try {
     Write-Output ('agent-crew: run the crew-retro skill now (' + ($reasons -join '; ') + ').')
   }
 
+  if ($chatBrief) { Write-Output $chatBrief }
+  try { if (Test-StrictMode $root -FilesOnly) { Write-Output 'agent-crew: strict mode is on: you only orchestrate. Edit nothing but the .claude/team files (a hook enforces it), delegate every change, and commit or merge only what PROJECT.md direct_to_main allows.' } } catch { }
   $project = Get-FrontMatter (Join-Path $team 'PROJECT.md')
   $installed = Get-CrewVersion
   $declared = $project['agent_crew_version']

@@ -1,11 +1,14 @@
 <#
 .SYNOPSIS
   UserPromptSubmit hook (fires in the main session, so for the lead only). Counts the prompts of each session and
-  every N-th one (default 5; .claude/team/session.json `state_upkeep_every`, 0 = off) adds a reminder to Claude's context:
+  refreshes this chat's last_seen (chats/<chat-id>.json). On EVERY prompt, while something is wrong (board or chat file
+  over its cap, a message for this chat on the board, a subagent state file that disagrees with the state files) it
+  adds a short reminder until it is fixed. Every N-th prompt (default 5; .claude/team/session.json
+  `state_upkeep_every`, 0 = off) it adds the full reminder to Claude's context:
   tidy .claude/team/state.md by editing it (archive finished lines, refresh stale ones, merge duplicates, add new
   decisions and requests) and check the sub-agents' state: .claude/agent-memory/*/MEMORY.md over 60 lines or 12 KB,
   dated lines older than 14 days, machine-specific absolute paths, and .claude/team/agent-state/*.md files older than
-  a day whose agent is not listed in state.md. The text names only what is flagged and stays under about 1200 characters.
+  a day whose agent is not listed in state.md. The text names only what is flagged and stays under about 1500 characters.
   The counter lives in .claude/team/.state-upkeep.json (added to the project's .gitignore; the newest 20 sessions).
   No-op without .claude/team. Fails open: any error prints nothing and exits 0.
 #>
@@ -22,9 +25,21 @@ try {
   if ($every -le 0) { exit 0 }
   $sid = ''
   if ($in -and $in.PSObject.Properties['session_id'] -and $in.session_id) { $sid = [string]$in.session_id }
+  $chat = ''
+  try { $chat = Update-ChatSeen $team $sid } catch { }
+  $act = @{ Due = $false; Minutes = 0 }
+  try { $act = Update-ChatActivity $team $sid } catch { }
   $count = Update-StateUpkeepCounter $root $sid
-  if ($count -lt 1 -or ($count % $every) -ne 0) { exit 0 }
-  $text = Get-StateUpkeepText $root $team $count $every
+  $full = ($count -ge 1 -and ($count % $every) -eq 0) -or $act.Due
+  $nag = ''
+  try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { }
+  if ($full) {
+    $text = if ($count -ge 1 -and ($count % $every) -eq 0) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
+    if ($nag) { $text = $text + "`n" + $nag }
+    if ($text.Length -gt 2000) { $text = $text.Substring(0, 1997) + '...' }
+  } elseif ($nag) {
+    $text = $nag
+  } else { exit 0 }
   $payload = @{ hookSpecificOutput = [ordered]@{ hookEventName = 'UserPromptSubmit'; additionalContext = $text } }
   Write-Output (ConvertTo-AsciiJson $payload 5)
   exit 0

@@ -237,7 +237,8 @@ if ((Test-Path -LiteralPath $userPath -PathType Leaf) -and (Test-Path -LiteralPa
         continue
       }
       if ($modelCol -lt 0 -or $cells.Count -le $modelCol -or $cells[$modelCol] -match '^[-: ]*$') { continue }
-      $m = $cells[$modelCol].ToLowerInvariant()
+      $m = $cells[$modelCol].ToLowerInvariant().Trim('`')
+      if ($m -eq 'current') { continue }
       $fb = ''
       if ($fallbackCol -ge 0 -and $cells.Count -gt $fallbackCol) { $fb = $cells[$fallbackCol] }
       if (($available -notcontains $m -or $never -contains $m) -and ($fb -match '^[-: ]*$')) {
@@ -359,6 +360,16 @@ if ($cwSession.Exists) {
   }
 }
 if (-not $cwSession.Exists) { $cwInfo = 'no session.json: the lead should create it (templates/session.json in agent-crew) so its compact window is managed' }
+# The ledger and agent-context read Claude Code's transcripts, which Claude Code deletes after cleanupPeriodDays
+# (30 by default): with a short period the retro and the optimizer measure only the last weeks.
+$retention = $null
+$userSettings = Read-JsonFile (Join-Path $ClaudeHome 'settings.json')
+if ($userSettings -and $userSettings.PSObject.Properties['cleanupPeriodDays']) { try { $retention = [int]$userSettings.cleanupPeriodDays } catch { } }
+$retentionInfo = ''
+if ($null -eq $retention -or $retention -lt 90) {
+  $shown = if ($null -eq $retention) { '30 (the default)' } else { [string]$retention }
+  $retentionInfo = "transcripts are kept $shown days, so the ledger and the retro see only that much history; ""cleanupPeriodDays"": 90 or more in your settings.json keeps enough to compare months."
+}
 foreach ($f in @((Join-Path $ClaudeHome 'settings.json'), (Join-Path $Project '.claude/settings.json'), (Join-Path $Project '.claude/settings.local.json'))) {
   $j = Read-JsonFile $f
   if ($j -and $j.PSObject.Properties['idleCompaction'] -and $j.idleCompaction -eq $false) {
@@ -420,6 +431,7 @@ foreach ($m in @(Get-AgentMemoryReport $Project | Where-Object { $_.OverCap })) 
 
 foreach ($w in $warnings) { Write-Output "WARN: $w" }
 if ($cwInfo) { Write-Output "INFO: $cwInfo" }
+if ($retentionInfo) { Write-Output "INFO: $retentionInfo" }
 if ($autonomyInfo) { Write-Output "INFO: $autonomyInfo" }
 if ($problems.Count -eq 0) {
   Write-Output "OK: .claude/team passes ($($active.Count) active agents)."

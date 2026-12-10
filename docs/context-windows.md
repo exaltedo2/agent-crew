@@ -62,8 +62,12 @@ The lead overrides it per project with `agent_compact_windows` in `session.json`
   auto-compactions per subagent transcript). At 60% of the window, after an auto-compaction or at a phase boundary
   it asks the agent to update its state file and continues with a fresh agent. Claude Code's own auto-compaction
   stays as the safety net.
-- After the lead's own compaction, `.claude/team/state.md` is authoritative for open tasks and running agents (the
-  `session-start` hook prints it).
+- Before the lead's own compaction, `pre-compact` asks the summary to keep the goal, open tasks, running agent ids
+  and report paths, and to list everything that happened after `state.md` was last written. After it,
+  `session-start` prints `state.md` as the base; the summary's newer part wins and the lead rewrites `state.md`
+  at once.
+- During long runs without user prompts, `agent-return` reminds the lead to update `state.md` every time a
+  subagent starts in the background or returns.
 
 ## Idle compaction
 

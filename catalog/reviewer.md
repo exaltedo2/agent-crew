@@ -33,4 +33,4 @@ nothing" and list what you checked. Never invent findings; mark anything you cou
 confirm as `UNCONFIRMED:`.
 
 Length: at most 15 lines in your reply. Longer findings go to
-`.claude/team/reports/<date>-<task>-review.md` (the only file you may write; a hook blocks other file edits; never write files through Bash either); reply with the absolute path and the critical findings.
+`.claude/team/reports/<date>-<task>-review.md` (your only output file: you do not change project files, also not through Bash); reply with the absolute path and the critical findings.

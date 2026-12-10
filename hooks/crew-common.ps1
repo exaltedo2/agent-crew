@@ -6,6 +6,10 @@
 
 # Line caps of the team files. The retro prunes files back under these.
 $script:CrewCaps = [ordered]@{ 'state.md' = 50; 'routing.md' = 150; 'roster.md' = 80 }
+# state.md is re-read after every compaction: besides its line cap it has a size cap (a line cap alone is beaten by
+# very long lines) and a per-line soft limit.
+$script:StateMaxChars = 5000
+$script:StateMaxLineChars = 200
 $script:CrewMaxActiveAgents = 7
 # Agents that may write only into .claude/team/reports/ (PROJECT.md report_only_agents adds to it).
 $script:CrewReportOnlyAgents = @('thinker', 'architect', 'optimizer', 'reviewer', 'ui-reviewer', 'security-reviewer', 'perf-profiler')
@@ -160,6 +164,25 @@ function Get-UserLeadGlobProblem {
   }
   if (Test-UserLeadDeniedPath $prefix) { return 'it names settings, hooks, agent files, PROJECT.md, other ~/.claude content (only ~/.claude/notes/** is possible) or a code-execution spot' }
   return $null
+}
+
+function Test-StrictMode {
+  # $true in strict mode: `strict_mode: true` in the front matter of the project's .claude/team/PROJECT.md or of the
+  # user's team/USER.md, or AGENT_CREW_STRICT_MODE=1. Then the lead only orchestrates (guard-paths keeps it to the
+  # team files) and the report-only agents write only reports. Off by default: the standard mode guides, it does not
+  # forbid.
+  param([string]$Root, [switch]$FilesOnly)
+  if (-not $FilesOnly -and [Environment]::GetEnvironmentVariable('AGENT_CREW_STRICT_MODE') -eq '1') { return $true }
+  $isTrue = { param($v) ([string]$v).Trim().ToLowerInvariant() -in @('true', 'yes', '1', 'on') }
+  if ($Root) {
+    $p = Get-FrontMatter (Join-Path $Root '.claude/team/PROJECT.md')
+    if (& $isTrue $p['strict_mode']) { return $true }
+  }
+  foreach ($userDir in (Get-UserClaudeDirs)) {
+    $u = Get-FrontMatter (Join-Path $userDir 'team/USER.md')
+    if (& $isTrue $u['strict_mode']) { return $true }
+  }
+  return $false
 }
 
 function Get-UserLeadWritable {
@@ -355,9 +378,54 @@ function Get-CapViolations {
       if ($count -gt $script:CrewCaps[$name]) {
         $out += ("{0} has {1} lines (cap {2})" -f $name, $count, $script:CrewCaps[$name])
       }
+      if ($name -eq 'state.md') {
+        $chars = ([System.IO.File]::ReadAllText($path)).Length
+        if ($chars -gt $script:StateMaxChars) { $out += ("state.md has {0} characters (cap {1})" -f $chars, $script:StateMaxChars) }
+      }
     }
   }
   return $out
+}
+
+function Get-StateLongLines {
+  # Number of state.md lines longer than StateMaxLineChars (a paragraph squeezed into one line).
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return 0 }
+  return @([System.IO.File]::ReadAllLines($Path) | Where-Object { $_.Length -gt $script:StateMaxLineChars }).Count
+}
+
+function Get-StateGrowthBlock {
+  # For a lead write to .claude/team/state.md: the reason to deny it, or '' to allow. Denied only when the file
+  # would end over its line or size cap AND grow (more lines or more characters than now), so pruning is always
+  # allowed. The new content is computed from the tool input (Write content, Edit / MultiEdit replacements); when
+  # it cannot be computed (an old_string not found, an unknown tool) the write is allowed.
+  param([string]$Path, $ToolInput)
+  if ($null -eq $ToolInput) { return '' }
+  $old = ''
+  if (Test-Path -LiteralPath $Path -PathType Leaf) { $old = [System.IO.File]::ReadAllText($Path) }
+  $new = $null
+  if ($ToolInput.PSObject.Properties['content'] -and $null -ne $ToolInput.content) {
+    $new = [string]$ToolInput.content
+  } else {
+    $edits = @()
+    if ($ToolInput.PSObject.Properties['edits'] -and $ToolInput.edits) { $edits = @($ToolInput.edits) }
+    elseif ($ToolInput.PSObject.Properties['old_string']) { $edits = @($ToolInput) }
+    if ($edits.Count -eq 0) { return '' }
+    $new = $old
+    foreach ($e in $edits) {
+      $o = [string]$e.old_string; $n = [string]$e.new_string
+      if ($o -eq '' -or $new.IndexOf($o, [System.StringComparison]::Ordinal) -lt 0) { return '' }
+      if ($e.PSObject.Properties['replace_all'] -and $e.replace_all) { $new = $new.Replace($o, $n) }
+      else { $i = $new.IndexOf($o, [System.StringComparison]::Ordinal); $new = $new.Substring(0, $i) + $n + $new.Substring($i + $o.Length) }
+    }
+  }
+  $countLines = { param($t) if ($t -eq '') { 0 } else { @($t.TrimEnd("`r", "`n") -split "`r?`n").Count } }
+  $oldLines = & $countLines $old; $newLines = & $countLines $new
+  $cap = $script:CrewCaps['state.md']
+  $over = ($newLines -gt $cap) -or ($new.Length -gt $script:StateMaxChars)
+  $grows = ($newLines -gt $oldLines) -or ($new.Length -gt $old.Length)
+  if (-not ($over -and $grows)) { return '' }
+  return "agent-crew: state.md would have $newLines lines and $($new.Length) characters (caps $cap lines, $($script:StateMaxChars) characters) and this edit makes it bigger. Prune it first, in one edit that makes it smaller: move finished or outdated items to .claude/team/state-archive.md (or delete them), move lasting rules, decisions and must-not-forget facts to a shared note .claude/team/shared/<topic>.md with for: [lead] (printed at every start and after each compaction) or to routing.md Learned rules, and shorten long lines (one line, one item, under $($script:StateMaxLineChars) characters). Then make your change."
 }
 
 function Get-CrewVersion {
@@ -931,17 +999,36 @@ function Test-AgentCanWrite {
 
 function Get-AgentStateBrief {
   param([string]$RelPath)
-  return "agent-crew: your working-state file is $RelPath (create it now). Keep it at most $($script:AgentStateMaxLines) lines with these headings: Goal, Done, Next, Decisions, Files. Update it after every milestone (a step finished, a decision made, before a long command) - it is your memory if your context is compacted. If you see a compaction summary, re-read this file before doing anything else. Delete nothing from the project to make room; just overwrite the file. When you finish, set Next to 'done' and return your normal result."
+  return "agent-crew: your working-state file is $RelPath (create it now). Keep it at most $($script:AgentStateMaxLines) lines with these headings: Goal, Done, Next, Decisions, Files. Update it after every milestone (a step finished, a decision made, before a long command) - it is your memory if your context is compacted. If you see a compaction summary, re-read this file before doing anything else. Delete nothing from the project to make room; just overwrite the file. Write it only with the Edit or Write tool, never through a shell command (Claude Code then protects it from concurrent overwrites). When you finish, set Next to 'done' and return your normal result."
 }
 
 function Remove-OldAgentState {
+  # Deletes agent-state files (and those moved to agent-state/_archive/) not written for AgentStateKeepDays.
   param([string]$Team)
-  $dir = Join-Path $Team 'agent-state'
-  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
   $cut = (Get-Date).AddDays(-$script:AgentStateKeepDays)
-  foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | Where-Object { $_.LastWriteTime -lt $cut })) {
-    Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+  foreach ($dir in @((Join-Path $Team 'agent-state'), (Join-Path $Team 'agent-state/_archive'))) {
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File | Where-Object { $_.LastWriteTime -lt $cut })) {
+      Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue
+    }
   }
+}
+
+function Get-StateFreshness {
+  # One line about .claude/team/state.md for the compaction and agent-return messages: its line count, its
+  # `updated:` value and how long ago the file was last written. Empty string when there is no state.md.
+  param([string]$Team)
+  $sp = Join-Path $Team 'state.md'
+  if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { return '' }
+  $inv = [System.Globalization.CultureInfo]::InvariantCulture
+  $lines = [System.IO.File]::ReadAllLines($sp)
+  $upd = 'none'
+  foreach ($l in $lines) { if ($l -match '^\s*updated:\s*(.+?)\s*$') { $upd = $Matches[1] } }
+  if ($upd.Length -gt 40) { $upd = $upd.Substring(0, 40) }
+  $mins = ((Get-Date) - (Get-Item -LiteralPath $sp).LastWriteTime).TotalMinutes
+  $ago = if ($mins -lt 90) { ([int]$mins).ToString($inv) + ' min' } else { ($mins / 60).ToString('0.#', $inv) + ' h' }
+  $chars = ([System.IO.File]::ReadAllText($sp)).Length
+  return "state.md: $($lines.Length) lines (cap $($script:CrewCaps['state.md'])), $chars characters (cap $($script:StateMaxChars)), updated: $upd, last written $ago ago."
 }
 
 # ---------- shared notes ----------
@@ -1022,7 +1109,7 @@ function Get-SharedBrief {
 
 $script:StateUpkeepDefaultEvery = 5
 $script:StateUpkeepKeepSessions = 20
-$script:StateUpkeepMaxChars = 1200
+$script:StateUpkeepMaxChars = 1500
 $script:AgentMemoryMaxLines = 60
 $script:AgentMemoryMaxBytes = 12288
 $script:AgentMemoryStaleDays = 14
@@ -1115,9 +1202,7 @@ function Get-IdleAgentStateFiles {
   $r = @{ Count = 0; Idle = @() }
   $dir = Join-Path $Team 'agent-state'
   if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $r }
-  $stateText = ''
-  $sp = Join-Path $Team 'state.md'
-  if (Test-Path -LiteralPath $sp -PathType Leaf) { try { $stateText = [System.IO.File]::ReadAllText($sp) } catch { } }
+  $stateText = Get-AllStateText $Team
   $cut = (Get-Date).AddDays(-$script:AgentStateIdleDays)
   $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File -ErrorAction SilentlyContinue)
   $r.Count = $files.Count
@@ -1127,14 +1212,64 @@ function Get-IdleAgentStateFiles {
     $i = $id.LastIndexOf('-')
     if ($i -ge 0 -and $i -lt $id.Length - 1) { $id = $id.Substring($i + 1) }
     if ($stateText.IndexOf($id, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
+    # The lead often writes a shortened id: its first 8 characters count as a mention too.
+    if ($id.Length -gt 8 -and $stateText.IndexOf($id.Substring(0, 8), [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { continue }
     $r.Idle += $f.Name
+  }
+  return $r
+}
+
+function Get-AllStateText {
+  # state.md plus every chat file (chats/*.md): where the lead chats list their running agents.
+  param([string]$Team)
+  $sb = New-Object System.Text.StringBuilder
+  $sp = Join-Path $Team 'state.md'
+  if (Test-Path -LiteralPath $sp -PathType Leaf) { try { [void]$sb.AppendLine([System.IO.File]::ReadAllText($sp)) } catch { } }
+  $cd = Join-Path $Team 'chats'
+  if (Test-Path -LiteralPath $cd -PathType Container) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $cd -Filter '*.md' -File -ErrorAction SilentlyContinue)) { try { [void]$sb.AppendLine([System.IO.File]::ReadAllText($f.FullName)) } catch { } }
+  }
+  return $sb.ToString()
+}
+
+function Get-AgentStateMismatch {
+  # Compares the subagents' own state files with the lead's state.md. Finished: the file's Next says done but its
+  # agent id is still in state.md (listed as running). Unlisted: the file was written in the last day, its Next is
+  # not done, and state.md does not mention the id (a running agent the lead forgot). Ids match in full or by their
+  # first 8 characters.
+  param([string]$Team)
+  $r = @{ Finished = @(); Unlisted = @() }
+  $dir = Join-Path $Team 'agent-state'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $r }
+  $stateText = Get-AllStateText $Team
+  $cut = (Get-Date).AddDays(-$script:AgentStateIdleDays)
+  foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.md' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $id = $f.BaseName
+    $i = $id.LastIndexOf('-')
+    if ($i -ge 0 -and $i -lt $id.Length - 1) { $id = $id.Substring($i + 1) }
+    $listed = ($stateText.IndexOf($id, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+      ($id.Length -gt 8 -and $stateText.IndexOf($id.Substring(0, 8), [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+    $next = ''
+    try {
+      $lines = [System.IO.File]::ReadAllLines($f.FullName)
+      for ($k = 0; $k -lt $lines.Count; $k++) {
+        if ($lines[$k] -match '^\W*next\b\W*(.*)$') {
+          $next = $Matches[1].Trim()
+          if (-not $next) { for ($m = $k + 1; $m -lt $lines.Count; $m++) { if ($lines[$m].Trim()) { $next = $lines[$m].Trim(); break } } }
+          break
+        }
+      }
+    } catch { continue }
+    $done = ($next -match '(?i)\bdone\b')
+    if ($done -and $listed) { $r.Finished += $f.Name }
+    elseif (-not $done -and -not $listed -and $f.LastWriteTime -ge $cut) { $r.Unlisted += $f.Name }
   }
   return $r
 }
 
 function Get-StateUpkeepText {
   # The additionalContext of the state-upkeep hook (about StateUpkeepMaxChars characters at most).
-  param([string]$Project, [string]$Team, [int]$Count, [int]$Every)
+  param([string]$Project, [string]$Team, [int]$Count, [int]$Every, [string]$ChatId = '')
   $inv = [System.Globalization.CultureInfo]::InvariantCulture
   $statePath = Join-Path $Team 'state.md'
   $now = Get-Date
@@ -1144,14 +1279,19 @@ function Get-StateUpkeepText {
     foreach ($l in $lines) { if ($l -match '^\s*updated:\s*(.+?)\s*$') { $upd = $Matches[1] } }
     if ($upd.Length -gt 40) { $upd = $upd.Substring(0, 40) }
     $hours = ($now - (Get-Item -LiteralPath $statePath).LastWriteTime).TotalHours.ToString('0.#', $inv)
-    $stateInfo = "Now: $($lines.Length) lines (cap $($script:CrewCaps['state.md'])), updated: $upd, last edit $hours h ago."
+    $chars = ([System.IO.File]::ReadAllText($statePath)).Length
+    $longN = @($lines | Where-Object { $_.Length -gt $script:StateMaxLineChars }).Count
+    $longTxt = ''; if ($longN -gt 0) { $longTxt = " $longN line(s) over $($script:StateMaxLineChars) chars: split or move them." }
+    $stateInfo = "Now: $($lines.Length) lines (cap $($script:CrewCaps['state.md'])), $chars chars (cap $($script:StateMaxChars)), updated: $upd, last edit $hours h ago.$longTxt"
   } else {
     $stateInfo = 'state.md is missing: create it from templates/state.md of agent-crew.'
   }
   $arch = 'state-archive.md'
   $existing = @(Get-ChildItem -LiteralPath $Team -Filter 'state-*.md' -File -ErrorAction SilentlyContinue | Sort-Object Name)
   if ($existing.Count -gt 0) { $arch = $existing[0].Name }
-  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply: (1) EDIT .claude/team/state.md, do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. $stateInfo (2) Sub-agents:"
+  $chatPart = ''
+  if ($ChatId) { $chatPart = "your chat file .claude/team/chats/$ChatId.md (your work, your running agents) and " }
+  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply, yourself, without asking the user: (1) EDIT $($chatPart).claude/team/state.md (the shared board), do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. state.md holds only the current situation: move any lasting rule or must-not-forget fact out of it, to a shared note for [lead] (printed at every start and after each compaction) or routing.md Learned rules. $stateInfo (2) Sub-agents:"
   $tail = " Prune flagged memories (keep reusable general rules, move per-task logs to an archive file in the same folder, fix stale or wrong facts and machine-specific absolute paths) yourself where you may write, else delegate; move idle agent-state files to agent-state/_archive/. Then tell the user ONE short line only, e.g. 'state updated'."
   $flags = @()
   foreach ($m in @(Get-AgentMemoryReport $Project)) {
@@ -1189,7 +1329,451 @@ function Get-StateUpkeepText {
     $st += ', idle over ' + $script:AgentStateIdleDays + ' d and not running: ' + ($names -join ', ') + $more
   }
   $st += '.'
+  $mm = Get-AgentStateMismatch $Team
+  if ($mm.Finished.Count -gt 0) { $st += ' Done but still in state.md: ' + (($mm.Finished | Select-Object -First 4) -join ', ') + '.' }
+  if ($mm.Unlisted.Count -gt 0) { $st += ' Working but missing from state.md: ' + (($mm.Unlisted | Select-Object -First 4) -join ', ') + '.' }
   $text = $head + $mem + $st + $tail
   if ($text.Length -gt $script:StateUpkeepMaxChars) { $text = $text.Substring(0, $script:StateUpkeepMaxChars - 3) + '...' }
   return $text
+}
+
+# ---------- chats (several lead sessions in one project) ----------
+# Every lead chat keeps its own state file, .claude/team/chats/<chat-id>.md (what it works on, its running agents);
+# .claude/team/state.md is the shared board (goal, open tasks with their owner chat, messages between chats). The
+# hooks keep a small status file per chat, chats/<chat-id>.json: the Claude Code process id and start time (to see
+# whether the chat is still open), when it was last seen (prompt, agent return, start) and when it ended
+# (SessionEnd). A chat is `closed` when it ended or its process is gone, `active` when seen in the last
+# ChatActiveMinutes, else `idle` (open, but nobody is typing in it: it reads messages only at its next prompt).
+$script:ChatActiveMinutes = 10
+$script:ChatArchiveDays = 3
+$script:ChatArchiveKeepDays = 14
+$script:ChatMaxLines = 40
+$script:ChatMaxChars = 4000
+
+function Get-ChatId {
+  # The first 8 letters and digits of Claude Code's session_id, lower-case; '' without one.
+  param([string]$SessionId)
+  $s = ([string]$SessionId -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+  if ($s.Length -lt 4) { return '' }
+  return $s.Substring(0, [Math]::Min(8, $s.Length))
+}
+
+function Get-ClaudeProcess {
+  # The Claude Code process that started this hook: the nearest ancestor named claude or node. @{ Pid; Start } or $null.
+  # AGENT_CREW_CHAT_PROCESS=none skips the lookup (tests).
+  if ([Environment]::GetEnvironmentVariable('AGENT_CREW_CHAT_PROCESS') -eq 'none') { return $null }
+  try {
+    $cur = $PID
+    for ($n = 0; $n -lt 8; $n++) {
+      $p = $null
+      try { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction Stop } catch { $p = $null }
+      if ($null -eq $p) {
+        $gp = Get-Process -Id $cur -ErrorAction Stop
+        if (-not $gp.PSObject.Properties['Parent'] -or $null -eq $gp.Parent) { return $null }
+        $par = $gp.Parent
+        if ($par.ProcessName -match '^(claude|node)$') { return @{ Pid = $par.Id; Start = $par.StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } }
+        $cur = $par.Id; continue
+      }
+      $parentId = [int]$p.ParentProcessId
+      if ($parentId -le 0) { return $null }
+      $pp = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction Stop
+      if ($null -eq $pp) { return $null }
+      if ($pp.Name -match '^(claude|node)(\.exe)?$') {
+        return @{ Pid = $parentId; Start = ([datetime]$pp.CreationDate).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+      }
+      $cur = $parentId
+    }
+  } catch { }
+  return $null
+}
+
+function Get-ChatInfoPath { param([string]$Team, [string]$ChatId) return (Join-Path $Team "chats/$ChatId.json") }
+function Get-ChatStatePath { param([string]$Team, [string]$ChatId) return (Join-Path $Team "chats/$ChatId.md") }
+
+function Save-ChatInfo {
+  param([string]$Path, $Info)
+  $dir = Split-Path -Parent $Path
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  [System.IO.File]::WriteAllText($Path, ($Info | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Read-ChatInfo {
+  param([string]$Path)
+  $j = Read-JsonFile $Path
+  if ($null -eq $j) { return $null }
+  # Every field is kept (the work clock adds its own), the known ones always exist.
+  $h = [ordered]@{}
+  foreach ($k in 'chat_id', 'session_id', 'pid', 'pid_start', 'started', 'last_seen', 'ended', 'end_reason') {
+    $h[$k] = if ($j.PSObject.Properties[$k]) { $j.$k } else { $null }
+  }
+  foreach ($p in $j.PSObject.Properties) { if (-not $h.Contains($p.Name)) { $h[$p.Name] = $p.Value } }
+  return $h
+}
+
+function Register-Chat {
+  # SessionStart: creates or refreshes chats/<id>.json with the current Claude Code process. Returns the chat id.
+  param([string]$Team, [string]$SessionId, [switch]$NoProcess)
+  $id = Get-ChatId $SessionId
+  if (-not $id) { return '' }
+  $path = Get-ChatInfoPath $Team $id
+  $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { $info = [ordered]@{ chat_id = $id; session_id = $SessionId; pid = $null; pid_start = $null; started = $now; last_seen = $now; ended = $null; end_reason = $null } }
+  if (-not $NoProcess) {
+    $proc = Get-ClaudeProcess
+    if ($proc) { $info.pid = $proc.Pid; $info.pid_start = $proc.Start }
+  }
+  $info.last_seen = $now; $info.ended = $null; $info.end_reason = $null
+  Save-ChatInfo $path $info
+  try { Add-SessionJsonToGitignore (Split-Path -Parent (Split-Path -Parent $Team)) '.claude/team/chats/' } catch { }
+  return $id
+}
+
+function Update-ChatSeen {
+  # A prompt or an agent return: refresh last_seen (creating the file when the chat started before this version).
+  param([string]$Team, [string]$SessionId)
+  $id = Get-ChatId $SessionId
+  if (-not $id) { return '' }
+  $path = Get-ChatInfoPath $Team $id
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { return (Register-Chat $Team $SessionId) }
+  $info.last_seen = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  if ($info.ended) { $info.ended = $null; $info.end_reason = $null }
+  Save-ChatInfo $path $info
+  return $id
+}
+
+function Close-Chat {
+  param([string]$Team, [string]$SessionId, [string]$Reason)
+  $id = Get-ChatId $SessionId
+  if (-not $id) { return }
+  $path = Get-ChatInfoPath $Team $id
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { return }
+  $info.ended = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); $info.end_reason = $Reason
+  Save-ChatInfo $path $info
+}
+
+function ConvertFrom-IsoTime {
+  param($Value)
+  $d = [datetime]::MinValue
+  if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+  if ([datetime]::TryParse([string]$Value, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$d)) { return $d }
+  return $null
+}
+
+function Get-ChatStatus {
+  # closed | active | idle for a chat info (see the section comment).
+  param($Info)
+  if ($null -eq $Info) { return 'closed' }
+  if ($Info.ended) { return 'closed' }
+  if ($Info.pid) {
+    $alive = $false
+    try {
+      $p = Get-Process -Id ([int]$Info.pid) -ErrorAction Stop
+      $alive = $true
+      if ($Info.pid_start) {
+        $want = ConvertFrom-IsoTime $Info.pid_start
+        if ($want -and [Math]::Abs(($p.StartTime.ToUniversalTime() - $want).TotalSeconds) -gt 5) { $alive = $false }
+      }
+    } catch { $alive = $false }
+    if (-not $alive) { return 'closed' }
+  }
+  $seen = ConvertFrom-IsoTime $Info.last_seen
+  if ($seen -and ((Get-Date).ToUniversalTime() - $seen).TotalMinutes -le $script:ChatActiveMinutes) { return 'active' }
+  if (-not $Info.pid -and $seen -and ((Get-Date).ToUniversalTime() - $seen).TotalDays -gt $script:ChatArchiveDays) { return 'closed' }
+  return 'idle'
+}
+
+function Get-ChatGoal {
+  # The first non-empty, non-comment line under "## Goal" in chats/<id>.md (cut at 80 characters), or ''.
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+  $in = $false
+  foreach ($l in [System.IO.File]::ReadAllLines($Path)) {
+    if ($l -match '^##\s+(.+?)\s*$') { $in = ($Matches[1] -match '(?i)^goal'); continue }
+    if ($in -and $l.Trim() -and $l.Trim() -notmatch '^<!--') { $t = $l.Trim().TrimStart('-', ' '); if ($t.Length -gt 80) { $t = $t.Substring(0, 80) }; return $t }
+  }
+  return ''
+}
+
+function Get-ChatMessagingName {
+  # The chat's name for Claude Code's cross-session messaging, from a `messaging: <name>` line in chats/<id>.md
+  # (the lead writes it after running ListAgents once), or ''.
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+  foreach ($l in [System.IO.File]::ReadAllLines($Path)) {
+    if ($l -match '^\s*messaging:\s*(.+?)\s*$') { $n = $Matches[1]; if ($n -notmatch '^<') { if ($n.Length -gt 80) { $n = $n.Substring(0, 80) }; return $n } }
+  }
+  return ''
+}
+
+function Get-Chats {
+  # Every chat in chats/*.json (not the archive): Id, Status, LastSeen (text), Goal, Messaging.
+  param([string]$Team)
+  $out = @()
+  $dir = Join-Path $Team 'chats'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $out }
+  foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+    $info = Read-ChatInfo $f.FullName
+    if ($null -eq $info) { continue }
+    $id = [string]$info.chat_id; if (-not $id) { $id = $f.BaseName }
+    $sp = Get-ChatStatePath $Team $id
+    $out += [pscustomobject]@{ Id = $id; Status = (Get-ChatStatus $info); LastSeen = [string]$info.last_seen; Goal = (Get-ChatGoal $sp); Messaging = (Get-ChatMessagingName $sp); Info = $info }
+  }
+  return $out
+}
+
+function Move-OldChats {
+  # Closed chats not seen for ChatArchiveDays move to chats/_archive/; archived files older than ChatArchiveKeepDays go.
+  param([string]$Team)
+  $dir = Join-Path $Team 'chats'
+  if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return }
+  $arch = Join-Path $dir '_archive'
+  $now = (Get-Date).ToUniversalTime()
+  foreach ($c in @(Get-Chats $Team)) {
+    if ($c.Status -ne 'closed') { continue }
+    $seen = ConvertFrom-IsoTime $c.Info.last_seen
+    if ($seen -and ($now - $seen).TotalDays -le $script:ChatArchiveDays) { continue }
+    if (-not (Test-Path -LiteralPath $arch)) { New-Item -ItemType Directory -Force -Path $arch | Out-Null }
+    foreach ($ext in 'json', 'md') {
+      $src = Join-Path $dir "$($c.Id).$ext"
+      if (Test-Path -LiteralPath $src -PathType Leaf) { Move-Item -LiteralPath $src -Destination (Join-Path $arch "$($c.Id).$ext") -Force }
+    }
+  }
+  if (Test-Path -LiteralPath $arch -PathType Container) {
+    $cut = (Get-Date).AddDays(-$script:ChatArchiveKeepDays)
+    foreach ($f in @(Get-ChildItem -LiteralPath $arch -File | Where-Object { $_.LastWriteTime -lt $cut })) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Get-BoardMessages {
+  # Lines of the board (state.md) addressed to this chat: they contain @<chat-id>. At most 5, each cut at 200 chars.
+  param([string]$Team, [string]$ChatId)
+  $out = @()
+  if (-not $ChatId) { return $out }
+  $sp = Join-Path $Team 'state.md'
+  if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { return $out }
+  foreach ($l in [System.IO.File]::ReadAllLines($sp)) {
+    if ($l.IndexOf('@' + $ChatId, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+      $t = $l.Trim(); if ($t.Length -gt 200) { $t = $t.Substring(0, 200) }
+      $out += $t
+      if ($out.Count -ge 5) { break }
+    }
+  }
+  return $out
+}
+
+function Get-OrphanTasks {
+  # Board lines with `owner: <chat-id>` whose chat is closed (or unknown): work nobody is doing any more. At most 5.
+  param([string]$Team, $Chats)
+  $out = @()
+  $sp = Join-Path $Team 'state.md'
+  if (-not (Test-Path -LiteralPath $sp -PathType Leaf)) { return $out }
+  $status = @{}
+  foreach ($c in @($Chats)) { $status[$c.Id] = $c.Status }
+  foreach ($l in [System.IO.File]::ReadAllLines($sp)) {
+    if ($l -match '(?i)owner:\s*([0-9a-z]{4,8})\b') {
+      $o = $Matches[1].ToLowerInvariant()
+      if (-not $status.ContainsKey($o) -or $status[$o] -eq 'closed') {
+        $t = $l.Trim(); if ($t.Length -gt 160) { $t = $t.Substring(0, 160) }
+        $out += $t
+        if ($out.Count -ge 5) { break }
+      }
+    }
+  }
+  return $out
+}
+
+function Get-ChatBrief {
+  # The chat part of the session-start text: who this chat is, its state file, the other chats, messages, orphan tasks.
+  param([string]$Team, [string]$ChatId)
+  if (-not $ChatId) { return '' }
+  $chats = @(Get-Chats $Team)
+  $mine = Get-ChatStatePath $Team $ChatId
+  $has = Test-Path -LiteralPath $mine -PathType Leaf
+  $lines = @()
+  $lines += "agent-crew: this chat is $ChatId. Its own state file is .claude/team/chats/$ChatId.md (what this chat works on, its running agents; caps $($script:ChatMaxLines) lines, $($script:ChatMaxChars) characters)" + $(if ($has) { '.' } else { ': create it now from templates/chat.md of agent-crew, starting from the board and the other chats below.' })
+  $lines += "The shared board is .claude/team/state.md: project goal, open tasks with owner: <chat-id>, a record of messages between chats (@<chat-id>: text; delete it once handled)."
+  if ($has -and -not (Get-ChatMessagingName $mine)) { $lines += "Run ListAgents once and write its first line's session name into your chat file as 'messaging: <name>', so other chats can message you directly." }
+  $others = @($chats | Where-Object { $_.Id -ne $ChatId })
+  if ($others.Count -gt 0) {
+    $lines += 'Other chats in this project:'
+    foreach ($c in ($others | Select-Object -First 8)) {
+      $g = if ($c.Goal) { " - $($c.Goal)" } else { '' }
+      $m = if ($c.Messaging) { ", messaging: $($c.Messaging)" } else { '' }
+      $lines += "- $($c.Id) $($c.Status), last seen $($c.LastSeen)$m$g"
+    }
+    $lines += "active = working now; idle = open, nobody typing; closed = gone (take over its open work from its chats/<id>.md). To hand work to an open chat, note it on the board and send it a SendMessage to its messaging name: an idle chat starts working on the message at once."
+  }
+  $msgs = @(Get-BoardMessages $Team $ChatId)
+  if ($msgs.Count -gt 0) { $lines += 'Messages for you on the board:'; $lines += @($msgs | ForEach-Object { "- $_" }) }
+  $orph = @(Get-OrphanTasks $Team $chats)
+  if ($orph.Count -gt 0) { $lines += 'Open tasks owned by a closed chat (take them over or reassign):'; $lines += @($orph | ForEach-Object { "- $_" }) }
+  return ($lines -join "`n")
+}
+
+function Get-UpkeepProblems {
+  # Short descriptions of what is wrong with the state files right now; empty when all is well. Used by state-upkeep
+  # (every prompt) and agent-return, so a problem is repeated until it is fixed instead of being mentioned once.
+  param([string]$Root, [string]$Team, [string]$ChatId, [switch]$SkipCovered)
+  # -SkipCovered: only what the full state-upkeep text does not already report (chat file, messages).
+  $p = @()
+  if (-not $SkipCovered) {
+    foreach ($v in @(Get-CapViolations $Team | Where-Object { $_ -like 'state.md *' })) { $p += "board $v" }
+    $sp = Join-Path $Team 'state.md'
+    $long = Get-StateLongLines $sp
+    if ($long -gt 0) { $p += "state.md has $long line(s) over $($script:StateMaxLineChars) characters" }
+  }
+  if ($ChatId) {
+    $cp = Get-ChatStatePath $Team $ChatId
+    if (-not (Test-Path -LiteralPath $cp -PathType Leaf)) { $p += "your chat file .claude/team/chats/$ChatId.md is missing" }
+    else {
+      $cl = Get-LineCount $cp; $cc = ([System.IO.File]::ReadAllText($cp)).Length
+      if ($cl -gt $script:ChatMaxLines -or $cc -gt $script:ChatMaxChars) { $p += "chats/$ChatId.md has $cl lines and $cc characters (caps $($script:ChatMaxLines), $($script:ChatMaxChars))" }
+    }
+    $msgs = @(Get-BoardMessages $Team $ChatId)
+    if ($msgs.Count -gt 0) { $p += ("message(s) for you on the board: " + (($msgs | Select-Object -First 2) -join ' | ')) }
+  }
+  if ($SkipCovered) { return $p }
+  $mm = Get-AgentStateMismatch $Team
+  if ($mm.Finished.Count -gt 0) { $p += ('agent done but still listed as running: ' + (($mm.Finished | Select-Object -First 3) -join ', ')) }
+  if ($mm.Unlisted.Count -gt 0) { $p += ('agent working but not listed in any state file: ' + (($mm.Unlisted | Select-Object -First 3) -join ', ')) }
+  return $p
+}
+
+function Get-UpkeepNag {
+  # One short reminder from Get-UpkeepProblems, or '' when there is nothing to fix.
+  param([string[]]$Problems)
+  if (@($Problems).Count -eq 0) { return '' }
+  $t = 'agent-crew upkeep, still open: ' + (($Problems | Select-Object -First 5) -join '; ') + '. Fix it yourself in this reply (housekeeping: do not ask the user whether to do it), then tell the user one short line of what you changed.'
+  if ($t.Length -gt 900) { $t = $t.Substring(0, 897) + '...' }
+  return $t
+}
+
+function Get-LeadInstructions {
+  # The body of the lead's agent file (front matter removed): the project's .claude/agents/lead.md if it has one,
+  # else the user's <config>/agents/lead.md. '' when none is found.
+  param([string]$Root)
+  $cands = @((Join-Path $Root '.claude/agents/lead.md')) + @(Get-UserClaudeHomes | ForEach-Object { Join-Path $_ 'agents/lead.md' })
+  foreach ($f in $cands) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+    $t = [System.IO.File]::ReadAllText($f)
+    if ($t -match '^\s*---\r?\n[\s\S]*?\r?\n---\r?\n') { $t = $t.Substring($Matches[0].Length) }
+    return $t.Trim()
+  }
+  return ''
+}
+
+# ---------- routing rows (routing-check hook) ----------
+function Get-RoutingRows {
+  # Rows of every table in routing.md that has a Model column: @{ Job (first cell); Model (lower case, no backticks);
+  # Text (the whole row) }.
+  param([string]$Path)
+  $out = @()
+  $modelCol = -1
+  foreach ($l in [System.IO.File]::ReadAllLines($Path)) {
+    if ($l -notmatch '^\s*\|') { $modelCol = -1; continue }
+    $cells = @($l.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+    $hdr = -1
+    for ($c = 0; $c -lt $cells.Count; $c++) { if ($cells[$c] -ieq 'Model') { $hdr = $c } }
+    if ($hdr -ge 0) { $modelCol = $hdr; continue }
+    if ($modelCol -lt 0 -or $cells.Count -le $modelCol) { continue }
+    if ($cells[0] -match '^[-: ]*$') { continue }
+    $m = $cells[$modelCol].Trim('`', ' ').ToLowerInvariant()
+    if (-not $m -or $m -match '^[-: ]*$') { continue }
+    $out += [pscustomobject]@{ Job = $cells[0]; Model = $m; Text = $l }
+  }
+  return $out
+}
+
+function Test-RowNamesAgent {
+  # $true when the row's job cell names the agent as a word (`coder`, (coder), coder: ...).
+  param($Row, [string]$Agent)
+  if (-not $Agent) { return $false }
+  return ($Row.Job -match ('(?i)(^|[^\w-])' + [regex]::Escape($Agent) + '([^\w-]|$)'))
+}
+
+function Test-RowModelMatches {
+  # A row's model fits a requested model: the same alias, one contains the other (sonnet / claude-sonnet-5-5), or the
+  # row says `current` (the session's own model, whatever alias the lead passes for it).
+  param([string]$RowModel, [string]$Model)
+  if ($RowModel -eq 'current') { return $true }
+  if ($RowModel -eq $Model) { return $true }
+  return ($Model.Contains($RowModel) -or $RowModel.Contains($Model))
+}
+
+# ---------- active-time upkeep (state files during long runs without prompts) ----------
+# Every main-session event the hooks already see (a file edit, an agent start or return, a prompt) is a tick. Time
+# between two ticks counts as work when the gap is at most UpkeepIdleGapMinutes (a longer gap is idle time and is not
+# counted); the total accumulates across bursts. When the lead writes its chat file (or the board, if it has no chat
+# file) the total starts again from 0, so a lead that keeps its files current never sees the reminder. After
+# `state_upkeep_minutes` (session.json, default 30; 0 = off) of work the full upkeep reminder is due, and it repeats
+# every UpkeepRenagMinutes of further work until the lead writes the file.
+$script:UpkeepActiveDefaultMinutes = 30
+$script:UpkeepIdleGapMinutes = 5
+$script:UpkeepRenagMinutes = 5
+
+function Get-UpkeepActiveMinutes {
+  param([string]$Team)
+  $j = Read-JsonFile (Join-Path $Team 'session.json')
+  if ($null -eq $j -or -not $j.PSObject.Properties['state_upkeep_minutes'] -or $null -eq $j.state_upkeep_minutes) { return $script:UpkeepActiveDefaultMinutes }
+  $v = $j.state_upkeep_minutes
+  if ($v -is [string] -or $v -is [bool] -or -not ($v -is [ValueType])) { return $script:UpkeepActiveDefaultMinutes }
+  $d = [double]$v
+  if ([double]::IsNaN($d) -or $d -lt 0 -or $d -gt 100000) { return $script:UpkeepActiveDefaultMinutes }
+  return [int]$d
+}
+
+function Update-ChatActivity {
+  # One tick of this chat's work clock (chats/<chat-id>.json: active_seconds, last_tick, state_mtime, nagged_at).
+  # Returns @{ Due = $true/$false; Minutes = worked minutes since the state file was last written }.
+  param([string]$Team, [string]$SessionId)
+  $r = @{ Due = $false; Minutes = 0 }
+  $limit = Get-UpkeepActiveMinutes $Team
+  if ($limit -le 0) { return $r }
+  $id = Get-ChatId $SessionId
+  if (-not $id) { return $r }
+  $path = Get-ChatInfoPath $Team $id
+  $j = Read-JsonFile $path
+  if ($null -eq $j) { [void](Register-Chat $Team $SessionId); $j = Read-JsonFile $path; if ($null -eq $j) { return $r } }
+  $info = [ordered]@{}
+  foreach ($p in $j.PSObject.Properties) { $info[$p.Name] = $p.Value }
+  $now = (Get-Date).ToUniversalTime()
+  $active = 0.0; if ($info.Contains('active_seconds') -and $null -ne $info.active_seconds) { try { $active = [double]$info.active_seconds } catch { } }
+  $nagged = -1.0; if ($info.Contains('nagged_at') -and $null -ne $info.nagged_at) { try { $nagged = [double]$info.nagged_at } catch { } }
+  $last = $null; if ($info.Contains('last_tick')) { $last = ConvertFrom-IsoTime $info.last_tick }
+  if ($last) {
+    $gap = ($now - $last).TotalSeconds
+    if ($gap -gt 0 -and $gap -le $script:UpkeepIdleGapMinutes * 60) { $active += $gap }
+  }
+  # The lead wrote its state file since the last tick: the clock starts again.
+  $sf = Get-ChatStatePath $Team $id
+  if (-not (Test-Path -LiteralPath $sf -PathType Leaf)) { $sf = Join-Path $Team 'state.md' }
+  if (Test-Path -LiteralPath $sf -PathType Leaf) {
+    $m = (Get-Item -LiteralPath $sf).LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    if (-not $info.Contains('state_mtime') -or [string]$info.state_mtime -ne $m) {
+      if ($info.Contains('state_mtime') -and $info.state_mtime) { $active = 0.0; $nagged = -1.0 }
+      $info.state_mtime = $m
+    }
+  }
+  $mins = $active / 60.0
+  if ($mins -ge $limit -and ($nagged -lt 0 -or ($active - $nagged) -ge $script:UpkeepRenagMinutes * 60)) {
+    $r.Due = $true; $nagged = $active
+  }
+  $info.active_seconds = [Math]::Round($active, 0)
+  $info.nagged_at = if ($nagged -ge 0) { [Math]::Round($nagged, 0) } else { $null }
+  $info.last_tick = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $info.last_seen = $info.last_tick
+  Save-ChatInfo $path $info
+  $r.Minutes = [int][Math]::Floor($mins)
+  return $r
+}
+
+function Get-ActiveUpkeepText {
+  # The reminder when the work clock is due: the full upkeep text, headed by the time worked.
+  param([string]$Project, [string]$Team, [string]$ChatId, [int]$Minutes)
+  $full = Get-StateUpkeepText $Project $Team 0 0 $ChatId
+  $full = $full -replace '^agent-crew state upkeep \(prompt 0, every 0\)\.', "agent-crew state upkeep: about $Minutes minutes of work since your state file was last written."
+  return $full
 }

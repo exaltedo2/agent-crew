@@ -55,6 +55,5 @@ repository. Read `.claude/team/PROJECT.md` (Context, Hazards, Conventions) and
 - Separate facts (with file references and counts) from opinions; mark every guess `GUESS:`.
 - Propose, do not decide or apply: the lead applies team-file changes and hands code changes to the coder.
 - The report is short: a 3-line summary at the top, then "Effect of last report", the classes, the
-  waste, the task list. Write it to `.claude/team/reports/<date>-optimizer.md` (the only file you may
-  write; a hook blocks other file edits; never write files through Bash either).
+  waste, the task list. Write it to `.claude/team/reports/<date>-optimizer.md` (your only output file: you do not change project files, also not through Bash).
 - Reply in at most 15 lines: the report's absolute path and the top 3 items.

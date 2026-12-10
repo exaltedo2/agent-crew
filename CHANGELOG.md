@@ -4,9 +4,83 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
-## Unreleased
+## 1.0.0 - 2026-12-11
 
+agent-crew now **adds features and forbids nothing by default**, keeps the lead's state current and small, and lets
+several lead chats work in one project.
+
+- **Standard mode forbids nothing.** The lead may edit, commit, push and merge; its rules are defaults (small jobs
+  itself, role work to the role agent, code through a pull request) that it follows because they are cheaper and
+  better, and it says in one line when it deviates. `coder` merges when the task says so. Report-only agents still
+  write only reports, as their job, not by a hook. **Strict mode** (`strict_mode: true` in `PROJECT.md` or
+  `USER.md`, announced by `session-start`) restores the old behaviour: the lead only orchestrates and `guard-paths`
+  keeps it to the team files. `guard-paths` does nothing outside strict mode. The RAM guard and the session-link
+  guard stay on in both modes (each can be switched off).
+- **Two ways to start, both once per project** (README): `claude --agent lead` (the setup then writes
+  `"agent": "lead"` into the project's settings, so plain `claude` opens as the lead afterwards), or a normal chat
+  and "set up agent-crew" (`crew-bootstrap` now leaves the `agent` key out in that case).
+- **A normal session is the lead.** `session-start` gives a session that was not started with `--agent lead` the
+  lead's instructions (the project's or the user's `agents/lead.md`, without front matter), at start and again after
+  every compaction, so both ways of starting behave the same. In strict mode `guard-paths` treats the main session
+  as the lead even without an agent identity.
+- **No extra lock for state files: Claude Code already has one.** Its Write tool refuses to overwrite a file that
+  changed since it was read, and Edit applies to the current content (checked live). The lead and the subagents
+  are told to write state files only with Edit / Write, never through a shell command.
+- **New hook `routing-check`** (PreToolUse `Agent|Task`, the lead only): a subagent call must pass `model`, and
+  `routing.md` must have a row naming the agent with that model or `current`; otherwise it is refused with the row to
+  add (one line, also for a one-off choice). An agent started without a model inherits the session's model: in one
+  real project a role meant for sonnet ran on opus and used two thirds of the budget. `routing_check: off` in
+  `PROJECT.md` switches it off.
+- **Chats wake each other.** Each chat writes its cross-session messaging name into its chat file (`messaging:`,
+  from `ListAgents`); others hand it work with `SendMessage`, which starts a new turn in an idle chat (Claude Code
+  2.1.234+ on Windows). The board keeps the record. `lead.md` gets the `ListAgents` tool.
+- **Several chats in one project.** Each lead chat has its own state file `.claude/team/chats/<chat-id>.md`
+  (`templates/chat.md`; caps 40 lines, 4000 characters) and a hook-kept status file `chats/<chat-id>.json`.
+  `state.md` becomes the shared board: goal, open tasks with `owner: <chat-id>`, messages (`@<chat-id>`).
+  `session-start` lists the other chats as `active` / `idle` / `closed` with their goal, the messages for this chat
+  and the open tasks of closed chats. **New hook `session-end`** marks a chat closed; a crashed or killed chat is
+  caught through its recorded process id and start time. Closed chats move to `chats/_archive/` after 3 days,
+  deleted after 14. `chats/` is gitignored.
+- **A work clock for long runs.** Edits, agent starts and returns and prompts of the main session are ticks; gaps
+  over 5 minutes are idle and not counted, the minutes add up across bursts, and writing the chat file restarts the
+  clock (the lead may update any time). After 30 minutes of work (`state_upkeep_minutes`, 0 = off) the full upkeep
+  reminder comes and repeats every 5 minutes of work until the file is written: the every-5th-prompt reminder never
+  fired when the user sent no prompts.
+- **Reminders repeat until done, and the lead does not ask.** `state-upkeep` now checks on every prompt and repeats
+  a short reminder while a problem is open (a file over its caps, a message for this chat, an agent state that
+  disagrees); the full tidy-up comes every 5th prompt. `agent-return` appends the same. The text says it is
+  housekeeping: fix it in this reply without asking the user, then tell the user one short line.
+- **The lead keeps the subagents' state files** consistent with its own (archives finished ones, lists working ones).
+- **`routing.md` model `current`** = the model the session runs on; the lead picks a row once per kind of job and
+  changes it only on evidence. `check-team` never warns about `current`.
+- `check-team` says when Claude Code keeps transcripts under 90 days (`cleanupPeriodDays`, default 30): the ledger and
+  the retro only see that much history.
+
+- **After a compaction the newer work wins.** `pre-compact` now gives the lead's compaction summary instructions
+  (Claude Code uses PreCompact stdout for that): keep the goal, open tasks, running agent ids and report paths, and
+  end with a section "Since state.md was last written". `session-start` then prints `state.md` as the *base*: the
+  summary's newer part wins and the lead rewrites `state.md` before anything else. Before, a stale `state.md` was
+  declared authoritative over the summary and could pull the lead back to old work after a long unattended run.
+- **New hook `agent-return`** (PostToolUse `Agent|Task`, the lead only): every time a subagent starts in the
+  background or returns, a one-line reminder to update `state.md`. `state-upkeep` only fires on user prompts, so
+  long runs without prompts got no reminder at all.
+- **`state.md` size cap.** New cap of 5000 characters next to the 50 lines (a line cap was beaten in practice by
+  400-character lines). `check-caps` and `state-upkeep` report the size and lines over 200 characters until it is
+  pruned; in strict mode `guard-paths` also denies a lead edit that would leave it over a cap and make it bigger.
+- **Rules stay out of `state.md`.** `lead.md`, the template, `state-upkeep` and RULES say where they go: a shared note
+  `for: [lead]` (printed at every start and after each compaction), `routing.md` Learned rules, a role file or
+  `PROJECT.md`.
+- **`state.md` vs the subagents' state files.** `state-upkeep` flags an agent whose own file says `Next: done` but is
+  still listed, and one working in the last day but missing from `state.md`; ids also match by their first 8
+  characters. Its reminder may now be up to 1500 characters.
+- `agent-state/_archive/` is pruned after 7 days like `agent-state/`. `post-compact` marks subagent compactions
+  (`agent=<type>-<id>`) and cuts each summary at 8000 characters.
+- `install.sh` now registers `subagent-start` (it was missing) and `agent-return`.
+- `templates/compact-instructions.md` is gone: it relied on a CLAUDE.md mechanism that is not documented; the
+  `pre-compact` hook does the job.
 - README: the crew table's models are defaults; the lead picks model and effort per job from `routing.md`.
+- Update: `install.ps1 -Update` (adds the `routing-check`, `agent-return` and `session-end` hook entries), then restart Claude Code.
+  Existing `state.md` files keep working as the board; move each chat's running agents into its chat file.
 
 ## 0.9.0 - 2026-12-10
 

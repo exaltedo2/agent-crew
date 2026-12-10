@@ -30,6 +30,5 @@ Output, in this order:
 Numbers and taste (balance, naming, look and feel) are the team's decisions: propose
 them as guesses, do not decide.
 
-Length: the full plan goes to `.claude/team/reports/<date>-<task>.md` (the only file you
-may write; a hook blocks other file edits; never write files through Bash either). Reply with the absolute path, a summary of at most 15
+Length: the full plan goes to `.claude/team/reports/<date>-<task>.md` (your only output file: you do not change project files, also not through Bash). Reply with the absolute path, a summary of at most 15
 lines, and the decisions you need from the user.

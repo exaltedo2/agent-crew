@@ -87,7 +87,8 @@ for f in (os.path.join(os.environ["SRC_DIR"], "data", "ram-guard.json"), os.path
         for g in kind.get("hook_if") or []:
             if isinstance(g, str) and g.strip() and g.strip() not in globs: globs.append(g.strip())
 plan = [("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit", "guard-paths", None),
-        ("PreToolUse", "Agent|Task", "ram-guard", None)]
+        ("PreToolUse", "Agent|Task", "ram-guard", None),
+        ("PreToolUse", "Agent|Task", "routing-check", None)]
 if scan_all: plan.append(("PreToolUse", "Bash|PowerShell", "ram-guard", None))
 else:
     for tool in ("Bash", "PowerShell"):
@@ -96,8 +97,10 @@ for tool in ("Bash", "PowerShell"):
     for g in ("*git *", "*gh *"):
         plan.append(("PreToolUse", tool, "no-session-links", "%s(%s)" % (tool, g)))
 plan += [("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "check-caps", None),
+         ("PostToolUse", "Agent|Task", "agent-return", None),
          ("PreCompact", None, "pre-compact", None), ("PostCompact", None, "post-compact", None),
-         ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None)]
+         ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None),
+         ("SubagentStart", None, "subagent-start", None), ("SessionEnd", None, "session-end", None)]
 def cmd(s): return 'pwsh -NoProfile -ExecutionPolicy Bypass -File "%s/hooks/%s.ps1"' % (crew, s)
 ours_cmds = set(cmd(p[2]) for p in plan)
 class Ours:

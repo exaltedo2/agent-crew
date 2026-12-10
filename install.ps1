@@ -49,7 +49,8 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 # user file, gives one unconditional Bash|PowerShell entry instead (slower).
 $HookPlan = @(
   @{ Event = 'PreToolUse';   Matcher = 'Edit|Write|MultiEdit|NotebookEdit'; Script = 'guard-paths'; If = $null },
-  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'ram-guard'; If = $null }
+  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'ram-guard'; If = $null },
+  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'routing-check'; If = $null }
 )
 $ramIf = Get-RamHookIfRules @((Join-Path (Join-Path $Source 'data') 'ram-guard.json'), (Join-Path (Join-Path $ClaudeHome 'team') 'ram-guard.json'))
 if ($ramIf.All) {
@@ -67,9 +68,11 @@ foreach ($tool in 'Bash', 'PowerShell') {
 }
 $HookPlan += @(
   @{ Event = 'PostToolUse';  Matcher = 'Edit|Write|MultiEdit|NotebookEdit'; Script = 'check-caps'; If = $null },
+  @{ Event = 'PostToolUse';  Matcher = 'Agent|Task'; Script = 'agent-return'; If = $null },
   @{ Event = 'PreCompact';   Matcher = $null; Script = 'pre-compact'; If = $null },
   @{ Event = 'PostCompact';  Matcher = $null; Script = 'post-compact'; If = $null },
   @{ Event = 'SessionStart'; Matcher = $null; Script = 'session-start'; If = $null },
+  @{ Event = 'SessionEnd'; Matcher = $null; Script = 'session-end'; If = $null },
   @{ Event = 'UserPromptSubmit'; Matcher = $null; Script = 'state-upkeep'; If = $null },
   @{ Event = 'SubagentStart'; Matcher = $null; Script = 'subagent-start'; If = $null }
 )

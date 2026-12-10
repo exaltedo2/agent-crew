@@ -36,4 +36,4 @@ Rules: separate facts (with file references) from opinions. Mark every guess as
 the user should decide or check first.
 
 Output: reply in at most 15 lines. If your result is longer, write it to
-`.claude/team/reports/<date>-<task>.md` (the only file you may write; a hook blocks other file edits; never write files through Bash either) and reply with the absolute path plus the 3 decision points.
+`.claude/team/reports/<date>-<task>.md` (your only output file: you do not change project files, also not through Bash) and reply with the absolute path plus the 3 decision points.
