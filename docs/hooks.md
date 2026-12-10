@@ -132,7 +132,8 @@ asking the user and tells the user one short line. It also counts the prompts of
 - compare `state.md` with the subagents' state files: an agent whose own file says `Next: done` but is still
   listed in `state.md`, and one that wrote its file in the last day, is not done, and is missing from `state.md`;
 - review the lead's rules (`shared/lead-rules.md` and its other shared notes): contradictions, outdated or
-  senseless rules, duplicates, rules the user gave recently;
+  senseless rules, duplicates, rules the user gave recently; and the audience of every rule: one agent's rule in
+  its role file, a `for:` list no wider than the agents that use it;
 - the lead's own checks: every line of `.claude/team/upkeep-checks.md` (at most 12 lines, 700 characters), a
   checklist the lead extends itself when something keeps slipping;
 - keep rules out of `state.md`: a lasting rule or must-not-forget fact goes to `shared/lead-rules.md`

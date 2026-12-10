@@ -1784,7 +1784,7 @@ function Get-UpkeepExtras {
   # (3) review the rules (shared notes for the lead); (4) the lines of .claude/team/upkeep-checks.md, the checklist the
   # lead keeps itself (at most 12 lines, 700 characters; comment lines and blank lines are skipped).
   param([string]$Team)
-  $t = ' (3) Rules: review your rules (.claude/team/shared/lead-rules.md and the other shared notes for you): fix rules that contradict each other or the code, are outdated or no longer make sense, merge duplicates, add rules the user gave in recent messages, and move any rule you find in state.md or a chat file there.'
+  $t = ' (3) Rules: review your rules (.claude/team/shared/lead-rules.md and the other shared notes for you): fix rules that contradict each other or the code, are outdated or no longer make sense, merge duplicates, add rules the user gave in recent messages, and move any rule you find in state.md or a chat file there. Check that every rule reaches only who needs it: a rule for one agent belongs in its role file .claude/team/roles/<agent>.md, a shared note''s for: list names only the agents that use it (narrow a for: [all] note that only some need), and nobody is missing a rule they need.'
   $f = Join-Path $Team 'upkeep-checks.md'
   if (Test-Path -LiteralPath $f -PathType Leaf) {
     $items = @(); $used = 0; $inComment = $false

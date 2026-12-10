@@ -1,6 +1,6 @@
 {
   "name": "agent-crew",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A reusable, domain-free multi-agent team for Claude Code: lead, thinker, architect, coder, optimizer, scout (reviewer in the catalog), plus skills to bootstrap, retro, hire and retire.",
   "author": { "name": "exaltedo2" },
   "license": "MIT",
