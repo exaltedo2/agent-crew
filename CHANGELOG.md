@@ -38,6 +38,11 @@ several lead chats work in one project.
   and the open tasks of closed chats. **New hook `session-end`** marks a chat closed; a crashed or killed chat is
   caught through its recorded process id and start time. Closed chats move to `chats/_archive/` after 3 days,
   deleted after 14. `chats/` is gitignored.
+- **A work clock for long runs.** Edits, agent starts and returns and prompts of the main session are ticks; gaps
+  over 5 minutes are idle and not counted, the minutes add up across bursts, and writing the chat file restarts the
+  clock (the lead may update any time). After 30 minutes of work (`state_upkeep_minutes`, 0 = off) the full upkeep
+  reminder comes and repeats every 5 minutes of work until the file is written: the every-5th-prompt reminder never
+  fired when the user sent no prompts.
 - **Reminders repeat until done, and the lead does not ask.** `state-upkeep` now checks on every prompt and repeats
   a short reminder while a problem is open (a file over its caps, a message for this chat, an agent state that
   disagrees); the full tidy-up comes every 5th prompt. `agent-return` appends the same. The text says it is

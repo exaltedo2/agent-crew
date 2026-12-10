@@ -85,6 +85,12 @@ work in one project:
   is closed is shown to the others as an orphan to take over.
 
 
+- **Work clock.** Every main-session edit (`check-caps`), agent start or return (`agent-return`) and prompt
+  (`state-upkeep`) is a tick. Time between two ticks counts as work when the gap is at most 5 minutes; longer gaps
+  are idle and not counted; the total adds up across bursts and starts again from 0 whenever the lead writes its
+  chat file. After 30 minutes of work (`state_upkeep_minutes` in `session.json`; 0 = off) the full upkeep
+  reminder comes, repeated every 5 minutes of further work until the file is written. This covers long runs in
+  which you send no prompt. A run that only reads and runs shell commands, with no edit or agent, gives no ticks.
 - `agent-return` fires when the lead's Agent call comes back (a foreground result, or a background launch). It
   adds one line: add the agent to Running agents, or remove it and note the outcome, with `state.md`'s line count
   and age. Calls made inside a subagent are ignored. This covers long runs in which you send no prompt, where

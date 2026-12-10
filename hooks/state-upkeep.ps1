@@ -27,12 +27,14 @@ try {
   if ($in -and $in.PSObject.Properties['session_id'] -and $in.session_id) { $sid = [string]$in.session_id }
   $chat = ''
   try { $chat = Update-ChatSeen $team $sid } catch { }
+  $act = @{ Due = $false; Minutes = 0 }
+  try { $act = Update-ChatActivity $team $sid } catch { }
   $count = Update-StateUpkeepCounter $root $sid
-  $full = ($count -ge 1 -and ($count % $every) -eq 0)
+  $full = ($count -ge 1 -and ($count % $every) -eq 0) -or $act.Due
   $nag = ''
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { }
   if ($full) {
-    $text = Get-StateUpkeepText $root $team $count $every $chat
+    $text = if ($count -ge 1 -and ($count % $every) -eq 0) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
     if ($nag) { $text = $text + "`n" + $nag }
     if ($text.Length -gt 2000) { $text = $text.Substring(0, 1997) + '...' }
   } elseif ($nag) {

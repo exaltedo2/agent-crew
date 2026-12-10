@@ -958,6 +958,46 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $chT 'PROJECT.md'), "---`nstrict_mode: true`n---`n# P`n")
   $r = Chat-Start 'aaaa1111-0000-0000' 'resume'
   Check 'strict mode: session-start tells the lead it only orchestrates' ($r.Out -match 'strict mode is on') $r.Out
+
+  # work clock: 30 minutes of work (gaps over 5 minutes do not count) since the chat file was written -> full reminder
+  $wInfoPath = Join-Path $chT 'chats/aaaa1111.json'
+  $wChat = Join-Path $chT 'chats/aaaa1111.md'
+  function Set-Clock([double]$activeMin, [double]$tickAgoMin, $naggedMin = $null) {
+    $j = Get-Content -Raw $wInfoPath | ConvertFrom-Json
+    $h = [ordered]@{}; foreach ($pp in $j.PSObject.Properties) { $h[$pp.Name] = $pp.Value }
+    $h.active_seconds = [int]($activeMin * 60)
+    $h.last_tick = (Get-Date).ToUniversalTime().AddMinutes(-$tickAgoMin).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $h.state_mtime = (Get-Item -LiteralPath $wChat).LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $h.nagged_at = if ($null -ne $naggedMin) { [int]($naggedMin * 60) } else { $null }
+    [System.IO.File]::WriteAllText($wInfoPath, ($h | ConvertTo-Json))
+  }
+  function Edit-Tick() { return Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","session_id":"aaaa1111-0000-0000","tool_name":"Edit","tool_input":{"file_path":"' + $chj + '/src/x.txt"}}') }
+  Set-Clock 28 3
+  $r = Edit-Tick
+  Check 'work clock: 28 + 3 minutes of work give the full upkeep reminder on an edit' (($r.Out -match 'about 31 minutes of work since your state file was last written') -and ($r.Out -match 'without asking the user')) $r.Out
+  $r = Edit-Tick
+  Check 'work clock: right after a reminder it does not repeat at once' ($r.Out -notmatch 'minutes of work') $r.Out
+  Set-Clock 37 2 31
+  $r = Edit-Tick
+  Check 'work clock: it repeats after 5 more minutes of work while the file is not written' ($r.Out -match 'about 39 minutes of work') $r.Out
+  Set-Clock 28 20
+  $r = Edit-Tick
+  Check 'work clock: a gap over 5 minutes is idle time and is not counted' ($r.Out -notmatch 'minutes of work') $r.Out
+  $after = Get-Content -Raw $wInfoPath | ConvertFrom-Json
+  Check 'work clock: ... and the total is kept, not reset' ([int]$after.active_seconds -eq 1680) ($after | ConvertTo-Json -Compress)
+  Set-Clock 40 2
+  [System.IO.File]::WriteAllText($wChat, "# Chat aaaa1111`n## Goal`ntests`nupdated: now`n")
+  $r = Edit-Tick
+  $after = Get-Content -Raw $wInfoPath | ConvertFrom-Json
+  Check 'work clock: writing the chat file starts the clock again (the lead may update any time)' (($r.Out -notmatch 'minutes of work') -and ([int]$after.active_seconds -eq 0)) $r.Out
+  Set-Clock 29 3
+  $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}')
+  Check 'work clock: a prompt is a tick too and keeps the clock fields' ($r.Out -match 'about 32 minutes of work') $r.Out
+  [System.IO.File]::WriteAllText((Join-Path $chT 'session.json'), '{ "state_upkeep_minutes": 0 }')
+  Set-Clock 50 2
+  $r = Edit-Tick
+  Check 'work clock: state_upkeep_minutes 0 switches it off' ($r.Out -notmatch 'minutes of work') $r.Out
+  Remove-Item -LiteralPath (Join-Path $chT 'session.json')
   Check 'state-upkeep: counter file written and gitignored' ((Test-Path -LiteralPath (Join-Path $suT '.state-upkeep.json')) -and ((Get-Content -Raw (Join-Path $su '.gitignore')) -match '(?m)^\.claude/team/\.state-upkeep\.json\r?$'))
   $quiet = $true
   foreach ($i in 6..9) { $r = Up-Hook 's1'; if (Is-Full $r) { $quiet = $false } }

@@ -46,6 +46,7 @@ try {
   }
   if ($fresh) { $msg += " $fresh" } else { $msg += ' state.md is missing: create it from templates/state.md of agent-crew.' }
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat); if ($nag) { $msg += ' ' + $nag } } catch { }
+  try { $act = Update-ChatActivity $team $sid; if ($act.Due) { $msg += "`n" + (Get-ActiveUpkeepText $root $team $chat $act.Minutes) } } catch { }
   $payload = @{ hookSpecificOutput = [ordered]@{ hookEventName = 'PostToolUse'; additionalContext = $msg } }
   [Console]::Out.Write((ConvertTo-AsciiJson $payload 4))
   exit 0

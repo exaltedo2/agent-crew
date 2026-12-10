@@ -190,8 +190,9 @@ What we saw in daily use (observations from several projects, not a benchmark):
 
 - **Stay in the same chat.** With its state files kept up to date, the lead picks up where it left off, even
   after a compaction: the summary lists what happened since `state.md` was last written, and the lead merges both
-  and rewrites its files at once. Hooks remind it on every prompt while something is out of date and every time a
-  subagent returns, also in long runs without your prompts. Opening a new chat costs more, because the project,
+  and rewrites its files at once. Hooks remind it on every prompt while something is out of date, every time a
+  subagent returns, and after every 30 minutes of actual work (idle time is not counted) since it last wrote its
+  state, also in long runs without your prompts; it may update them any time on its own. Opening a new chat costs more, because the project,
   the decisions and the open work have to be explained and read in again.
 - **If the AI starts to forget things or talk nonsense,** ask it to update `state.md` (and the agents' state
   files) first. That usually puts it back on track.

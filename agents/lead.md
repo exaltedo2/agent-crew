@@ -208,7 +208,14 @@ The subagents' state files (`.claude/team/agent-state/`) are part of your upkeep
 with them (an agent whose file says `Next: done` is no longer running; a working agent must be listed), move the
 files of finished agents to `agent-state/_archive/`, and read an agent's file when you need its outcome.
 
+Update them whenever you see fit; you never wait for a reminder. Writing your chat file also restarts the work
+clock below, so a lead that keeps its files current never sees it.
+
 Hooks repeat a reminder until the problem is gone, so one you skip comes back:
+- a **work clock**: every edit, agent start or return and prompt of this chat counts as work (gaps over 5 minutes
+  are idle and not counted; the minutes add up across bursts). After 30 minutes of work since you last wrote your
+  chat file (`state_upkeep_minutes` in `session.json`, 0 = off) the full tidy-up reminder comes, and again every 5
+  minutes of work until you write it, also in long runs in which the user sends nothing;
 - `agent-return`, every time you start or get back a subagent (also in long runs without user prompts);
 - `state-upkeep`, on every prompt while something is wrong (a file over its cap, a message for you, an agent state
   that disagrees) and a full tidy-up reminder every 5th prompt;

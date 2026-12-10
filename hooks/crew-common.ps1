@@ -1401,10 +1401,12 @@ function Read-ChatInfo {
   param([string]$Path)
   $j = Read-JsonFile $Path
   if ($null -eq $j) { return $null }
+  # Every field is kept (the work clock adds its own), the known ones always exist.
   $h = [ordered]@{}
   foreach ($k in 'chat_id', 'session_id', 'pid', 'pid_start', 'started', 'last_seen', 'ended', 'end_reason') {
     $h[$k] = if ($j.PSObject.Properties[$k]) { $j.$k } else { $null }
   }
+  foreach ($p in $j.PSObject.Properties) { if (-not $h.Contains($p.Name)) { $h[$p.Name] = $p.Value } }
   return $h
 }
 
@@ -1699,4 +1701,79 @@ function Test-RowModelMatches {
   if ($RowModel -eq 'current') { return $true }
   if ($RowModel -eq $Model) { return $true }
   return ($Model.Contains($RowModel) -or $RowModel.Contains($Model))
+}
+
+# ---------- active-time upkeep (state files during long runs without prompts) ----------
+# Every main-session event the hooks already see (a file edit, an agent start or return, a prompt) is a tick. Time
+# between two ticks counts as work when the gap is at most UpkeepIdleGapMinutes (a longer gap is idle time and is not
+# counted); the total accumulates across bursts. When the lead writes its chat file (or the board, if it has no chat
+# file) the total starts again from 0, so a lead that keeps its files current never sees the reminder. After
+# `state_upkeep_minutes` (session.json, default 30; 0 = off) of work the full upkeep reminder is due, and it repeats
+# every UpkeepRenagMinutes of further work until the lead writes the file.
+$script:UpkeepActiveDefaultMinutes = 30
+$script:UpkeepIdleGapMinutes = 5
+$script:UpkeepRenagMinutes = 5
+
+function Get-UpkeepActiveMinutes {
+  param([string]$Team)
+  $j = Read-JsonFile (Join-Path $Team 'session.json')
+  if ($null -eq $j -or -not $j.PSObject.Properties['state_upkeep_minutes'] -or $null -eq $j.state_upkeep_minutes) { return $script:UpkeepActiveDefaultMinutes }
+  $v = $j.state_upkeep_minutes
+  if ($v -is [string] -or $v -is [bool] -or -not ($v -is [ValueType])) { return $script:UpkeepActiveDefaultMinutes }
+  $d = [double]$v
+  if ([double]::IsNaN($d) -or $d -lt 0 -or $d -gt 100000) { return $script:UpkeepActiveDefaultMinutes }
+  return [int]$d
+}
+
+function Update-ChatActivity {
+  # One tick of this chat's work clock (chats/<chat-id>.json: active_seconds, last_tick, state_mtime, nagged_at).
+  # Returns @{ Due = $true/$false; Minutes = worked minutes since the state file was last written }.
+  param([string]$Team, [string]$SessionId)
+  $r = @{ Due = $false; Minutes = 0 }
+  $limit = Get-UpkeepActiveMinutes $Team
+  if ($limit -le 0) { return $r }
+  $id = Get-ChatId $SessionId
+  if (-not $id) { return $r }
+  $path = Get-ChatInfoPath $Team $id
+  $j = Read-JsonFile $path
+  if ($null -eq $j) { [void](Register-Chat $Team $SessionId); $j = Read-JsonFile $path; if ($null -eq $j) { return $r } }
+  $info = [ordered]@{}
+  foreach ($p in $j.PSObject.Properties) { $info[$p.Name] = $p.Value }
+  $now = (Get-Date).ToUniversalTime()
+  $active = 0.0; if ($info.Contains('active_seconds') -and $null -ne $info.active_seconds) { try { $active = [double]$info.active_seconds } catch { } }
+  $nagged = -1.0; if ($info.Contains('nagged_at') -and $null -ne $info.nagged_at) { try { $nagged = [double]$info.nagged_at } catch { } }
+  $last = $null; if ($info.Contains('last_tick')) { $last = ConvertFrom-IsoTime $info.last_tick }
+  if ($last) {
+    $gap = ($now - $last).TotalSeconds
+    if ($gap -gt 0 -and $gap -le $script:UpkeepIdleGapMinutes * 60) { $active += $gap }
+  }
+  # The lead wrote its state file since the last tick: the clock starts again.
+  $sf = Get-ChatStatePath $Team $id
+  if (-not (Test-Path -LiteralPath $sf -PathType Leaf)) { $sf = Join-Path $Team 'state.md' }
+  if (Test-Path -LiteralPath $sf -PathType Leaf) {
+    $m = (Get-Item -LiteralPath $sf).LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+    if (-not $info.Contains('state_mtime') -or [string]$info.state_mtime -ne $m) {
+      if ($info.Contains('state_mtime') -and $info.state_mtime) { $active = 0.0; $nagged = -1.0 }
+      $info.state_mtime = $m
+    }
+  }
+  $mins = $active / 60.0
+  if ($mins -ge $limit -and ($nagged -lt 0 -or ($active - $nagged) -ge $script:UpkeepRenagMinutes * 60)) {
+    $r.Due = $true; $nagged = $active
+  }
+  $info.active_seconds = [Math]::Round($active, 0)
+  $info.nagged_at = if ($nagged -ge 0) { [Math]::Round($nagged, 0) } else { $null }
+  $info.last_tick = $now.ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $info.last_seen = $info.last_tick
+  Save-ChatInfo $path $info
+  $r.Minutes = [int][Math]::Floor($mins)
+  return $r
+}
+
+function Get-ActiveUpkeepText {
+  # The reminder when the work clock is due: the full upkeep text, headed by the time worked.
+  param([string]$Project, [string]$Team, [string]$ChatId, [int]$Minutes)
+  $full = Get-StateUpkeepText $Project $Team 0 0 $ChatId
+  $full = $full -replace '^agent-crew state upkeep \(prompt 0, every 0\)\.', "agent-crew state upkeep: about $Minutes minutes of work since your state file was last written."
+  return $full
 }
