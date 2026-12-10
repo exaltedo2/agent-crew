@@ -633,7 +633,9 @@ try {
   Check 'guard: reviewer and architect are report-only too' (((Guard 'reviewer' "$pj/src/a.txt").Exit -eq 2) -and ((Guard 'architect' "$pj/src/a.txt").Exit -eq 2))
   Check 'guard: report_only_agents from PROJECT.md' ((Guard 'ui-tester' "$pj/src/a.txt").Exit -eq 2)
   Check 'guard: coder allowed' ((Guard 'coder' "$pj/src/a.txt").Exit -eq 0)
-  Check 'guard: no agent identity allowed' ((Guard $null "$pj/src/a.txt").Exit -eq 0)
+  Check 'guard: the main session without an identity is the lead in strict mode' ((Guard $null "$pj/src/a.txt").Exit -eq 2)
+  $r = Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() ('{"cwd":"' + $pj + '","hook_event_name":"PreToolUse","tool_name":"Write","agent_id":"x1","tool_input":{"file_path":"' + $pj + '/src/a.txt"}}')
+  Check 'guard: a subagent without a type is not checked' ($r.Exit -eq 0) $r.Err
   Check 'guard: no .claude/team above cwd is a no-op' ((Guard 'lead' "$(ConvertTo-Slash $Work)/x.txt" $Work).Exit -eq 0)
   $r = Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() 'not json'
   Check 'guard: invalid stdin does not block' ($r.Exit -eq 0)
@@ -745,7 +747,7 @@ try {
 
   # session-start
   function Start-Hook($source, $cwd = $pj) {
-    return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"SessionStart","source":"' + $source + '"}')
+    return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"SessionStart","source":"' + $source + '","agent_type":"lead"}')
   }
   $r = Start-Hook 'compact'
   Check 'session-start compact: prints state.md as the base, the newer summary part wins, rewrite it now' (($r.Out -match 'state\.md is the base') -and ($r.Out -match 'newer and wins') -and ($r.Out -match 'edit state\.md so it is current') -and ($r.Out -match 'last written') -and ($r.Out -match 'Session state')) $r.Out
@@ -915,6 +917,43 @@ try {
   Check 'chats: after a compaction the chat file is printed with the board' (($r.Out -match 'chats/aaaa1111\.md \(this chat\)') -and ($r.Out -match 'step 45') -and ($r.Out -match 'shared board')) $r.Out
   $r = Invoke-Script (Join-Path $hooks 'pre-compact.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PreCompact","trigger":"auto","session_id":"aaaa1111-0000-0000"}')
   Check 'chats: pre-compact names the chat file and snapshots it' (($r.Out -match "this chat's file \.claude/team/chats/aaaa1111\.md") -and (@(Get-ChildItem (Join-Path $chT 'snapshots') -Filter 'chat-aaaa1111-*.md').Count -eq 1)) $r.Out
+  # chats name their cross-session messaging name; others see it and are told how to wake an idle chat
+  [System.IO.File]::WriteAllText((Join-Path $chT 'chats/cccc3333.md'), "# Chat cccc3333`n`nmessaging: docs-writer [c3c3c3]`n`n## Goal`nwriting the user docs`n")
+  $r = Chat-Start 'aaaa1111-0000-0000' 'resume'
+  Check 'chats: another chat is listed with its messaging name, and SendMessage wakes an idle one' (($r.Out -match 'cccc3333 idle, last seen [^,]+, messaging: docs-writer \[c3c3c3\]') -and ($r.Out -match 'SendMessage to its messaging name')) $r.Out
+  Check 'chats: a chat file without a messaging name is told to run ListAgents once' ($r.Out -match "Run ListAgents once") $r.Out
+
+  # routing-check: every subagent the lead starts has its model written down in routing.md
+  [System.IO.File]::WriteAllText((Join-Path $chT 'routing.md'), "# r`n`n| Job | Model | Effort | Fallback |`n|---|---|---|---|`n| Small change (``coder``) | sonnet | low | - |`n| Lookups (``scout``) | current | low | - |`n")
+  function Route([string]$ti, [string]$extra = '') { return Invoke-Script (Join-Path $hooks 'routing-check.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PreToolUse","tool_name":"Agent"' + $extra + ',"tool_input":' + $ti + '}') }
+  $r = Route '{"subagent_type":"coder","prompt":"x"}'
+  Check 'routing-check: an Agent call without model is refused and the routing row is named' (($r.Exit -eq 2) -and ($r.Err -match 'pass `model`') -and ($r.Err -match "sonnet for 'Small change")) $r.Err
+  $r = Route '{"subagent_type":"coder","model":"sonnet","prompt":"x"}'
+  Check 'routing-check: the model of a matching row passes' ($r.Exit -eq 0) $r.Err
+  $r = Route '{"subagent_type":"coder","model":"opus","prompt":"x"}'
+  Check 'routing-check: a model no row gives the agent is refused with the row to add' (($r.Exit -eq 2) -and ($r.Err -match "no row for 'coder' with model 'opus'") -and ($r.Err -match '\| <job> \(`coder`\) \| opus \|')) $r.Err
+  $r = Route '{"subagent_type":"scout","model":"opus","prompt":"x"}'
+  Check 'routing-check: a current row accepts the session model' ($r.Exit -eq 0) $r.Err
+  $r = Route '{"subagent_type":"tester","model":"sonnet","prompt":"x"}'
+  Check 'routing-check: an agent without any row is refused' ($r.Exit -eq 2) $r.Err
+  $r = Route '{"subagent_type":"coder","prompt":"x"}' ',"agent_id":"sub9","agent_type":"coder"'
+  Check 'routing-check: calls made by a subagent are not checked' ($r.Exit -eq 0) $r.Err
+  [System.IO.File]::WriteAllText((Join-Path $chT 'PROJECT.md'), "---`nrouting_check: off`n---`n# P`n")
+  $r = Route '{"subagent_type":"coder","prompt":"x"}'
+  Check 'routing-check: routing_check: off in PROJECT.md switches it off' ($r.Exit -eq 0) $r.Err
+  Remove-Item -LiteralPath (Join-Path $chT 'PROJECT.md')
+  $r = Invoke-Script (Join-Path $hooks 'routing-check.ps1') @() ('{"cwd":"' + (ConvertTo-Slash $Work) + '","tool_name":"Agent","tool_input":{"subagent_type":"coder"}}')
+  Check 'routing-check: no-op without .claude/team' ($r.Exit -eq 0) $r.Err
+
+  # a normal session gets the lead's instructions (at start and after a compaction); an --agent lead session does not
+  New-Item -ItemType Directory -Force -Path (Join-Path $ch '.claude/agents') | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $ch '.claude/agents/lead.md'), "---`nname: lead`ndescription: x`n---`nLEAD-BODY-MARKER`n")
+  $r = Chat-Start 'aaaa1111-0000-0000' 'startup'
+  Check 'normal session: session-start gives it the lead instructions without front matter' (($r.Out -match 'works exactly like `claude --agent lead`') -and ($r.Out -match 'LEAD-BODY-MARKER') -and ($r.Out -notmatch 'name: lead')) $r.Out
+  $r = Chat-Start 'aaaa1111-0000-0000' 'compact'
+  Check 'normal session: the lead instructions come back after a compaction' ($r.Out -match 'LEAD-BODY-MARKER') $r.Out
+  $r = Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"SessionStart","source":"startup","session_id":"aaaa1111-0000-0000","agent_type":"lead"}')
+  Check 'normal session: an --agent lead session does not get them twice' ($r.Out -notmatch 'LEAD-BODY-MARKER') $r.Out
   # strict mode is announced to the lead at start
   [System.IO.File]::WriteAllText((Join-Path $chT 'PROJECT.md'), "---`nstrict_mode: true`n---`n# P`n")
   $r = Chat-Start 'aaaa1111-0000-0000' 'resume'
@@ -1412,7 +1451,7 @@ try {
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
   Check 'settings: own keys kept' (($s.model -eq 'opus') -and ($s.other.keep -eq 'me'))
   Check 'settings: user hook kept' (@($s.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Bash' -and $_.hooks[0].command -eq 'echo mine' }).Count -eq 1)
-  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PostToolUse', 'check-caps'), @('PostToolUse', 'agent-return'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'), @('SubagentStart', 'subagent-start'))) {
+  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PreToolUse', 'routing-check'), @('PostToolUse', 'check-caps'), @('PostToolUse', 'agent-return'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'), @('SubagentStart', 'subagent-start'), @('SessionEnd', 'session-end'))) {
     $n = @(@($s.hooks.($hk[0])) | ForEach-Object { @($_.hooks) } | Where-Object { $_.command -match [regex]::Escape("$home1" + [char]92 + 'agent-crew') -and $_.command -match [regex]::Escape($hk[1] + '.ps1') }).Count
     Check "settings: exactly one $($hk[0]) entry for $($hk[1])" ($n -eq 1) "found $n"
   }

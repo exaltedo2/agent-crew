@@ -36,6 +36,20 @@ try {
   $chatBrief = ''
   try { $chatBrief = Get-ChatBrief $team $chat } catch { }
 
+  # A normal session (not `claude --agent lead`) is the lead too: give it the lead's instructions, at start and
+  # again after every compaction (an --agent session has them as its system prompt; here the summary would drop them).
+  $isSubagent = ($in -and $in.PSObject.Properties['agent_id'] -and $in.agent_id)
+  if (-not $isSubagent -and (Get-AgentName $(if ($in) { $in.agent_type } else { $null })) -ne 'lead') {
+    $lead = ''
+    try { $lead = Get-LeadInstructions $root } catch { }
+    if ($lead) {
+      Write-Output 'agent-crew: this chat is the lead of the project''s agent team (a normal session works exactly like `claude --agent lead`). Your instructions, from the lead agent file:'
+      Write-Output '----- lead instructions -----'
+      Write-Output $lead
+      Write-Output '----- end of lead instructions -----'
+    }
+  }
+
   if ($source -eq 'compact') {
     $state = Join-Path $team 'state.md'
     $fresh = ''

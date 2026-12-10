@@ -4,6 +4,8 @@ When the chat ends, another chat reads this file to take over its open work, so 
 
 # Chat <chat-id>
 
+messaging: <the session name from the first line of ListAgents, so other chats can SendMessage you>
+
 ## Goal
 
 <!-- what this chat is doing, one line (the other chats see it) -->

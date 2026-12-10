@@ -16,6 +16,21 @@ several lead chats work in one project.
   `USER.md`, announced by `session-start`) restores the old behaviour: the lead only orchestrates and `guard-paths`
   keeps it to the team files. `guard-paths` does nothing outside strict mode. The RAM guard and the session-link
   guard stay on in both modes (each can be switched off).
+- **A normal session is the lead.** `session-start` gives a session that was not started with `--agent lead` the
+  lead's instructions (the project's or the user's `agents/lead.md`, without front matter), at start and again after
+  every compaction, so both ways of starting behave the same. In strict mode `guard-paths` treats the main session
+  as the lead even without an agent identity.
+- **No extra lock for state files: Claude Code already has one.** Its Write tool refuses to overwrite a file that
+  changed since it was read, and Edit applies to the current content (checked live). The lead and the subagents
+  are told to write state files only with Edit / Write, never through a shell command.
+- **New hook `routing-check`** (PreToolUse `Agent|Task`, the lead only): a subagent call must pass `model`, and
+  `routing.md` must have a row naming the agent with that model or `current`; otherwise it is refused with the row to
+  add (one line, also for a one-off choice). An agent started without a model inherits the session's model: in one
+  real project a role meant for sonnet ran on opus and used two thirds of the budget. `routing_check: off` in
+  `PROJECT.md` switches it off.
+- **Chats wake each other.** Each chat writes its cross-session messaging name into its chat file (`messaging:`,
+  from `ListAgents`); others hand it work with `SendMessage`, which starts a new turn in an idle chat (Claude Code
+  2.1.234+ on Windows). The board keeps the record. `lead.md` gets the `ListAgents` tool.
 - **Several chats in one project.** Each lead chat has its own state file `.claude/team/chats/<chat-id>.md`
   (`templates/chat.md`; caps 40 lines, 4000 characters) and a hook-kept status file `chats/<chat-id>.json`.
   `state.md` becomes the shared board: goal, open tasks with `owner: <chat-id>`, messages (`@<chat-id>`).
@@ -56,7 +71,7 @@ several lead chats work in one project.
 - `templates/compact-instructions.md` is gone: it relied on a CLAUDE.md mechanism that is not documented; the
   `pre-compact` hook does the job.
 - README: the crew table's models are defaults; the lead picks model and effort per job from `routing.md`.
-- Update: `install.ps1 -Update` (adds the `agent-return` and `session-end` hook entries), then restart Claude Code.
+- Update: `install.ps1 -Update` (adds the `routing-check`, `agent-return` and `session-end` hook entries), then restart Claude Code.
   Existing `state.md` files keep working as the board; move each chat's running agents into its chat file.
 
 ## 0.9.0 - 2026-12-10

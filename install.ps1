@@ -49,7 +49,8 @@ $Utf8 = New-Object System.Text.UTF8Encoding($false)
 # user file, gives one unconditional Bash|PowerShell entry instead (slower).
 $HookPlan = @(
   @{ Event = 'PreToolUse';   Matcher = 'Edit|Write|MultiEdit|NotebookEdit'; Script = 'guard-paths'; If = $null },
-  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'ram-guard'; If = $null }
+  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'ram-guard'; If = $null },
+  @{ Event = 'PreToolUse';   Matcher = 'Agent|Task'; Script = 'routing-check'; If = $null }
 )
 $ramIf = Get-RamHookIfRules @((Join-Path (Join-Path $Source 'data') 'ram-guard.json'), (Join-Path (Join-Path $ClaudeHome 'team') 'ram-guard.json'))
 if ($ramIf.All) {

@@ -41,8 +41,9 @@ commits).
 - **Memory that stays small.** Team files have line caps, a retro prunes them, shared notes keep a fact in one
   place instead of in every brief, and state files survive compaction.
 - **Several chats, one project.** Each lead chat keeps its own state file; a shared board in `state.md` holds the
-  open tasks and their owners and lets chats leave each other messages. Every chat sees which others are active,
-  idle or closed, and takes over the open work of a closed one.
+  open tasks and their owners. Every chat sees which others are active, idle or closed, takes over the open work of
+  a closed one, and can hand work to another through Claude Code's cross-session messaging, which also wakes an
+  idle chat.
 - **A team that adapts.** `crew-hire` / `crew-retire` / `crew-retro` add or drop roles on evidence; optional
   [autonomous mode](docs/autonomy.md) lets the lead do it on its own within strict limits.
 
@@ -72,7 +73,8 @@ No controlled comparison against a single-agent session exists yet. Method, limi
 | `optimizer` | Every ~5 merged features: repeating failure classes and token waste, at most 8 general fixes. | opus / high |
 
 The models in this table are **defaults, not fixed**: the lead picks the model and effort for every job from the
-project's `routing.md` (the agent file's model is only a fallback). A small change goes to the coder on
+project's `routing.md` (the agent file's model is only a fallback), and a hook makes sure every subagent's model is
+written there first, so nothing silently runs on the session's (often most expensive) model. A small change goes to the coder on
 sonnet / low, a hard cross-system bug may go to opus / high, and a project role such as an engineer can run on
 sonnet when that is enough. You can also just tell the lead which model to use for a job.
 
@@ -110,13 +112,14 @@ cd agent-crew
 powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 ```
 
-Then, in a project:
+Then, in a project, start Claude Code as usual and ask it to set up agent-crew:
 
 ```powershell
-claude --agent lead
+claude          # a normal session; `claude --agent lead` works exactly the same
 ```
 
-The lead finds no `.claude/team/` and runs `crew-bootstrap`: it reads your repo, asks about five questions,
+A normal session in a crew project is the lead: the session-start hook gives it the lead's instructions (again after
+every compaction). Without a `.claude/team/` folder, ask it to run `crew-bootstrap`: it reads your repo, asks about five questions,
 proposes a roster, writes its team files and has the coder add `PROJECT.md`, the settings file and the
 `.gitignore` lines through a pull request. Approve the first writes under `.claude/` when Claude Code asks, then
 restart the session so the new agents load.
@@ -194,9 +197,10 @@ What we saw in daily use (observations from several projects, not a benchmark):
   files) first. That usually puts it back on track.
 - **If that does not help, start a new chat.** The new session reads `state.md` and continues from it. In our use
   this was rare, and only after very long conversations.
-- **Several chats at once work too.** Each chat claims tasks on the board (`owner: <chat-id>`) and can write to
-  another (`@<chat-id>: ...`). A chat that is `idle` (open, nobody typing) reads its messages only at its next
-  prompt, so urgent work is better done by an active chat.
+- **Several chats at once work too.** Each chat claims tasks on the board (`owner: <chat-id>`) and hands work to
+  another with a direct message (`SendMessage`); an idle chat starts working on it at once. Needs Claude Code
+  2.1.234 or later on native Windows (2.1.224 on macOS / Linux); a chat that bypasses permission prompts holds
+  inbound messages for your approval.
 
 ## Tested with
 

@@ -87,7 +87,8 @@ for f in (os.path.join(os.environ["SRC_DIR"], "data", "ram-guard.json"), os.path
         for g in kind.get("hook_if") or []:
             if isinstance(g, str) and g.strip() and g.strip() not in globs: globs.append(g.strip())
 plan = [("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit", "guard-paths", None),
-        ("PreToolUse", "Agent|Task", "ram-guard", None)]
+        ("PreToolUse", "Agent|Task", "ram-guard", None),
+        ("PreToolUse", "Agent|Task", "routing-check", None)]
 if scan_all: plan.append(("PreToolUse", "Bash|PowerShell", "ram-guard", None))
 else:
     for tool in ("Bash", "PowerShell"):

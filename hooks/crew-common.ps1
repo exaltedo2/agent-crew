@@ -999,7 +999,7 @@ function Test-AgentCanWrite {
 
 function Get-AgentStateBrief {
   param([string]$RelPath)
-  return "agent-crew: your working-state file is $RelPath (create it now). Keep it at most $($script:AgentStateMaxLines) lines with these headings: Goal, Done, Next, Decisions, Files. Update it after every milestone (a step finished, a decision made, before a long command) - it is your memory if your context is compacted. If you see a compaction summary, re-read this file before doing anything else. Delete nothing from the project to make room; just overwrite the file. When you finish, set Next to 'done' and return your normal result."
+  return "agent-crew: your working-state file is $RelPath (create it now). Keep it at most $($script:AgentStateMaxLines) lines with these headings: Goal, Done, Next, Decisions, Files. Update it after every milestone (a step finished, a decision made, before a long command) - it is your memory if your context is compacted. If you see a compaction summary, re-read this file before doing anything else. Delete nothing from the project to make room; just overwrite the file. Write it only with the Edit or Write tool, never through a shell command (Claude Code then protects it from concurrent overwrites). When you finish, set Next to 'done' and return your normal result."
 }
 
 function Remove-OldAgentState {
@@ -1495,8 +1495,19 @@ function Get-ChatGoal {
   return ''
 }
 
+function Get-ChatMessagingName {
+  # The chat's name for Claude Code's cross-session messaging, from a `messaging: <name>` line in chats/<id>.md
+  # (the lead writes it after running ListAgents once), or ''.
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+  foreach ($l in [System.IO.File]::ReadAllLines($Path)) {
+    if ($l -match '^\s*messaging:\s*(.+?)\s*$') { $n = $Matches[1]; if ($n -notmatch '^<') { if ($n.Length -gt 80) { $n = $n.Substring(0, 80) }; return $n } }
+  }
+  return ''
+}
+
 function Get-Chats {
-  # Every chat in chats/*.json (not the archive): Id, Status, LastSeen (text), Goal.
+  # Every chat in chats/*.json (not the archive): Id, Status, LastSeen (text), Goal, Messaging.
   param([string]$Team)
   $out = @()
   $dir = Join-Path $Team 'chats'
@@ -1505,7 +1516,8 @@ function Get-Chats {
     $info = Read-ChatInfo $f.FullName
     if ($null -eq $info) { continue }
     $id = [string]$info.chat_id; if (-not $id) { $id = $f.BaseName }
-    $out += [pscustomobject]@{ Id = $id; Status = (Get-ChatStatus $info); LastSeen = [string]$info.last_seen; Goal = (Get-ChatGoal (Get-ChatStatePath $Team $id)); Info = $info }
+    $sp = Get-ChatStatePath $Team $id
+    $out += [pscustomobject]@{ Id = $id; Status = (Get-ChatStatus $info); LastSeen = [string]$info.last_seen; Goal = (Get-ChatGoal $sp); Messaging = (Get-ChatMessagingName $sp); Info = $info }
   }
   return $out
 }
@@ -1580,15 +1592,17 @@ function Get-ChatBrief {
   $has = Test-Path -LiteralPath $mine -PathType Leaf
   $lines = @()
   $lines += "agent-crew: this chat is $ChatId. Its own state file is .claude/team/chats/$ChatId.md (what this chat works on, its running agents; caps $($script:ChatMaxLines) lines, $($script:ChatMaxChars) characters)" + $(if ($has) { '.' } else { ': create it now from templates/chat.md of agent-crew, starting from the board and the other chats below.' })
-  $lines += "The shared board is .claude/team/state.md: project goal, open tasks with owner: <chat-id>, messages between chats (@<chat-id>: text). Write to another chat there; delete a message once handled."
+  $lines += "The shared board is .claude/team/state.md: project goal, open tasks with owner: <chat-id>, a record of messages between chats (@<chat-id>: text; delete it once handled)."
+  if ($has -and -not (Get-ChatMessagingName $mine)) { $lines += "Run ListAgents once and write its first line's session name into your chat file as 'messaging: <name>', so other chats can message you directly." }
   $others = @($chats | Where-Object { $_.Id -ne $ChatId })
   if ($others.Count -gt 0) {
     $lines += 'Other chats in this project:'
     foreach ($c in ($others | Select-Object -First 8)) {
       $g = if ($c.Goal) { " - $($c.Goal)" } else { '' }
-      $lines += "- $($c.Id) $($c.Status), last seen $($c.LastSeen)$g"
+      $m = if ($c.Messaging) { ", messaging: $($c.Messaging)" } else { '' }
+      $lines += "- $($c.Id) $($c.Status), last seen $($c.LastSeen)$m$g"
     }
-    $lines += "active = working now; idle = open but nobody typing (it reads messages only at its next prompt: do urgent work yourself); closed = gone (take over its open work from its chats/<id>.md)."
+    $lines += "active = working now; idle = open, nobody typing; closed = gone (take over its open work from its chats/<id>.md). To hand work to an open chat, note it on the board and send it a SendMessage to its messaging name: an idle chat starts working on the message at once."
   }
   $msgs = @(Get-BoardMessages $Team $ChatId)
   if ($msgs.Count -gt 0) { $lines += 'Messages for you on the board:'; $lines += @($msgs | ForEach-Object { "- $_" }) }
@@ -1633,4 +1647,56 @@ function Get-UpkeepNag {
   $t = 'agent-crew upkeep, still open: ' + (($Problems | Select-Object -First 5) -join '; ') + '. Fix it yourself in this reply (housekeeping: do not ask the user whether to do it), then tell the user one short line of what you changed.'
   if ($t.Length -gt 900) { $t = $t.Substring(0, 897) + '...' }
   return $t
+}
+
+function Get-LeadInstructions {
+  # The body of the lead's agent file (front matter removed): the project's .claude/agents/lead.md if it has one,
+  # else the user's <config>/agents/lead.md. '' when none is found.
+  param([string]$Root)
+  $cands = @((Join-Path $Root '.claude/agents/lead.md')) + @(Get-UserClaudeHomes | ForEach-Object { Join-Path $_ 'agents/lead.md' })
+  foreach ($f in $cands) {
+    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
+    $t = [System.IO.File]::ReadAllText($f)
+    if ($t -match '^\s*---\r?\n[\s\S]*?\r?\n---\r?\n') { $t = $t.Substring($Matches[0].Length) }
+    return $t.Trim()
+  }
+  return ''
+}
+
+# ---------- routing rows (routing-check hook) ----------
+function Get-RoutingRows {
+  # Rows of every table in routing.md that has a Model column: @{ Job (first cell); Model (lower case, no backticks);
+  # Text (the whole row) }.
+  param([string]$Path)
+  $out = @()
+  $modelCol = -1
+  foreach ($l in [System.IO.File]::ReadAllLines($Path)) {
+    if ($l -notmatch '^\s*\|') { $modelCol = -1; continue }
+    $cells = @($l.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+    $hdr = -1
+    for ($c = 0; $c -lt $cells.Count; $c++) { if ($cells[$c] -ieq 'Model') { $hdr = $c } }
+    if ($hdr -ge 0) { $modelCol = $hdr; continue }
+    if ($modelCol -lt 0 -or $cells.Count -le $modelCol) { continue }
+    if ($cells[0] -match '^[-: ]*$') { continue }
+    $m = $cells[$modelCol].Trim('`', ' ').ToLowerInvariant()
+    if (-not $m -or $m -match '^[-: ]*$') { continue }
+    $out += [pscustomobject]@{ Job = $cells[0]; Model = $m; Text = $l }
+  }
+  return $out
+}
+
+function Test-RowNamesAgent {
+  # $true when the row's job cell names the agent as a word (`coder`, (coder), coder: ...).
+  param($Row, [string]$Agent)
+  if (-not $Agent) { return $false }
+  return ($Row.Job -match ('(?i)(^|[^\w-])' + [regex]::Escape($Agent) + '([^\w-]|$)'))
+}
+
+function Test-RowModelMatches {
+  # A row's model fits a requested model: the same alias, one contains the other (sonnet / claude-sonnet-5-5), or the
+  # row says `current` (the session's own model, whatever alias the lead passes for it).
+  param([string]$RowModel, [string]$Model)
+  if ($RowModel -eq 'current') { return $true }
+  if ($RowModel -eq $Model) { return $true }
+  return ($Model.Contains($RowModel) -or $RowModel.Contains($Model))
 }
