@@ -906,6 +906,7 @@ try {
   # every prompt nags while something is wrong (here: a message and a missing chat file), the user is not asked
   $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}')
   Check 'chats: state-upkeep nags on a plain prompt while a problem is open' (($r.Out -match 'still open') -and ($r.Out -match 'message\(s\) for you') -and ($r.Out -match 'chats/aaaa1111\.md is missing') -and ($r.Out -match 'do not ask the user')) $r.Out
+  Check 'chats: the nag repeats open tasks of a closed chat until taken over' (($r.Out -match '1 open task\(s\) on the board owned by a closed chat') -and ($r.Out -match 'owner: aaaa1111') -and ($r.Out -match 'write the parser')) $r.Out
   [System.IO.File]::WriteAllText((Join-Path $chT 'chats/aaaa1111.md'), "# Chat aaaa1111`n## Goal`ntests`n")
   [System.IO.File]::WriteAllText((Join-Path $chT 'state.md'), "# Session state (shared board)`n## Open tasks`n- [ ] docs, owner: cccc3333`nupdated: now`n")
   New-Item -ItemType Directory -Force -Path (Join-Path $chT 'shared') | Out-Null
@@ -920,6 +921,29 @@ try {
   [System.IO.File]::WriteAllText($cf, (((1..45) | ForEach-Object { "- step $_" }) -join "`n"))
   $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"' + $chj + '/.claude/team/chats/aaaa1111.md"}}')
   Check 'chats: check-caps warns about a chat file over its caps' ($r.Out -match 'chats/aaaa1111\.md has 45 lines') $r.Out
+  # check-caps sets the updated: line to the real time (the lead guessed it, once a day ahead)
+  $cfBefore = [System.IO.File]::ReadAllText($cf)
+  [System.IO.File]::WriteAllText($cf, "# Chat aaaa1111`n## Goal`ntests`nupdated: 2099-01-01 10:00Z`n")
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"' + $chj + '/.claude/team/chats/aaaa1111.md"}}')
+  $nowStamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+  $cfText = [System.IO.File]::ReadAllText($cf)
+  Check 'check-caps: an edit of a chat file sets its updated: line to the real UTC time' (($cfText -match "updated: $nowStamp \d\d:\d\dZ") -and ($cfText -notmatch '2099') -and ($cfText -match '## Goal\ntests\n')) $cfText
+  $sp = Join-Path $chT 'state.md'
+  $spBefore = [System.IO.File]::ReadAllText($sp)
+  # a shell command that writes a team file in place: same checks, a stamp, and a reminder to use Edit/Write
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"cd /x && sed -i ''9s/.*/- [ ] done/'' .claude/team/state.md"}}')
+  Check 'check-caps: a sed -i on state.md reminds to use Edit or Write' (($r.Out -match 'wrote \.claude/team/state\.md through the shell') -and ($r.Out -match 'Edit or Write tool') -and ($r.Out -match 'wrong line')) $r.Out
+  Check 'check-caps: the shell write also gets the real updated: time' (([System.IO.File]::ReadAllText($sp)) -match "updated: $nowStamp \d\d:\d\dZ") ([System.IO.File]::ReadAllText($sp))
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"grep -n owner .claude/team/state.md > /tmp/out.txt; cat .claude/team/chats/aaaa1111.md"}}')
+  Check 'check-caps: a shell command that only reads team files stays quiet' ($r.Out.Trim() -eq '') $r.Out
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"PowerShell","tool_input":{"command":"Add-Content .claude\\team\\chats\\aaaa1111.md ''- x''; echo y >> .claude/team/shared/lead-rules.md"}}')
+  Check 'check-caps: Add-Content and >> on team files are caught, with each file named once' (($r.Out -match 'chats/aaaa1111\.md') -and ($r.Out -match 'shared/lead-rules\.md') -and (([regex]::Matches($r.Out, 'aaaa1111\.md')).Count -eq 1)) $r.Out
+  $swScript = Join-Path $Work 'shell-writes.ps1'
+  [System.IO.File]::WriteAllText($swScript, ". '" + (Join-Path $hooks 'crew-common.ps1') + "'`n@(Get-ShellTeamWrites 'mv .claude/team/agent-state/x.md .claude/team/agent-state/_archive/').Count`n@(Get-ShellTeamWrites 'sed -n 1,20p .claude/team/state.md').Count`n@(Get-ShellTeamWrites 'awk ''length>200'' .claude/team/state.md').Count`n@(Get-ShellTeamWrites 'perl -pi -e ''s/a/b/'' .claude/team/routing.md') -join ','`n")
+  $sw = @(& powershell -NoProfile -ExecutionPolicy Bypass -File $swScript)
+  Check 'Get-ShellTeamWrites: mv to the archive and plain reads are no writes; perl -pi is one' (($sw.Count -eq 4) -and ($sw[0] -eq '0') -and ($sw[1] -eq '0') -and ($sw[2] -eq '0') -and ($sw[3] -eq '.claude/team/routing.md')) ($sw -join ' | ')
+  [System.IO.File]::WriteAllText($sp, $spBefore)
+  [System.IO.File]::WriteAllText($cf, $cfBefore)
   # a closed chat not seen for 4 days is archived at the next start
   $bInfo.last_seen = (Get-Date).ToUniversalTime().AddDays(-4).ToString('yyyy-MM-ddTHH:mm:ssZ')
   [System.IO.File]::WriteAllText((Join-Path $chT 'chats/bbbb2222.json'), ($bInfo | ConvertTo-Json))
@@ -1503,7 +1527,9 @@ try {
   $s = Get-Content -Raw "$home1\settings.json" | ConvertFrom-Json
   Check 'settings: own keys kept' (($s.model -eq 'opus') -and ($s.other.keep -eq 'me'))
   Check 'settings: user hook kept' (@($s.hooks.PreToolUse | Where-Object { $_.matcher -eq 'Bash' -and $_.hooks[0].command -eq 'echo mine' }).Count -eq 1)
-  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PreToolUse', 'routing-check'), @('PostToolUse', 'check-caps'), @('PostToolUse', 'agent-return'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'), @('SubagentStart', 'subagent-start'), @('SessionEnd', 'session-end'))) {
+  $ccHooks = @(@($s.hooks.PostToolUse) | Where-Object { $_.hooks[0].command -match 'check-caps\.ps1' })
+  Check 'settings: check-caps has one unconditional Edit|Write entry and 12 if-filtered shell entries' ((@($ccHooks | Where-Object { $_.matcher -eq 'Edit|Write|MultiEdit|NotebookEdit' -and -not $_.hooks[0].PSObject.Properties['if'] }).Count -eq 1) -and (@($ccHooks | Where-Object { $_.hooks[0].PSObject.Properties['if'] }).Count -eq 12) -and (@($ccHooks | Where-Object { $_.hooks[0].if -eq 'Bash(*state.md*)' }).Count -eq 1) -and (@($ccHooks | Where-Object { $_.hooks[0].if -eq 'PowerShell(*chats\*)' }).Count -eq 1)) "found $($ccHooks.Count)"
+  foreach ($hk in @(@('PreToolUse', 'guard-paths'), @('PreToolUse', 'routing-check'), @('PostToolUse', 'agent-return'), @('PreCompact', 'pre-compact'), @('PostCompact', 'post-compact'), @('SessionStart', 'session-start'), @('UserPromptSubmit', 'state-upkeep'), @('SubagentStart', 'subagent-start'), @('SessionEnd', 'session-end'))) {
     $n = @(@($s.hooks.($hk[0])) | ForEach-Object { @($_.hooks) } | Where-Object { $_.command -match [regex]::Escape("$home1" + [char]92 + 'agent-crew') -and $_.command -match [regex]::Escape($hk[1] + '.ps1') }).Count
     Check "settings: exactly one $($hk[0]) entry for $($hk[1])" ($n -eq 1) "found $n"
   }

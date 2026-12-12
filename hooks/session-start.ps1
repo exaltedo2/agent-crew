@@ -54,7 +54,7 @@ try {
     $state = Join-Path $team 'state.md'
     $fresh = ''
     try { $fresh = Get-StateFreshness $team } catch { }
-    Write-Output ('agent-crew: this session was just compacted. Rebuild your picture from the files below plus the summary: state.md is the base, together with this chat''s file, for open tasks, running agents and decisions; what the summary says happened after state.md was last written (its "Since state.md was last written" section) is newer and wins. Before anything else, in this reply, edit state.md so it is current again, and your chat file (do not append; refresh updated:). ' + $fresh)
+    Write-Output ('agent-crew: this session was just compacted. Rebuild your picture from the files below plus the summary: state.md is the base, together with this chat''s file, for open tasks, running agents and decisions; what the summary says happened after state.md was last written (its "Since state.md was last written" section) is newer and wins. Before anything else, in this reply, edit state.md so it is current again, and your chat file (do not append; rewrite Working on). ' + $fresh)
     if (Test-Path -LiteralPath $state -PathType Leaf) {
       Write-Output '----- .claude/team/state.md (shared board) -----'
       Write-Output ([System.IO.File]::ReadAllText($state))
