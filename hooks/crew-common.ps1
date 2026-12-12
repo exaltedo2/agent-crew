@@ -1290,8 +1290,8 @@ function Get-StateUpkeepText {
   $existing = @(Get-ChildItem -LiteralPath $Team -Filter 'state-*.md' -File -ErrorAction SilentlyContinue | Sort-Object Name)
   if ($existing.Count -gt 0) { $arch = $existing[0].Name }
   $chatPart = ''
-  if ($ChatId) { $chatPart = "your chat file .claude/team/chats/$ChatId.md (your work, your running agents) and " }
-  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply, yourself, without asking the user: (1) EDIT $($chatPart).claude/team/state.md (the shared board), do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages, refresh the updated: line. state.md holds only the current situation: move any lasting rule or must-not-forget fact out of it, to .claude/team/shared/lead-rules.md (printed at every start and after each compaction) or routing.md Learned rules. $stateInfo (2) Sub-agents:"
+  if ($ChatId) { $chatPart = "your chat file .claude/team/chats/$ChatId.md (rewrite Working on to what is true now, delete finished Next items and agents) and " }
+  $head = "agent-crew state upkeep (prompt $Count, every $Every). In THIS reply, yourself, without asking the user, with the Edit tool (not sed or echo): (1) EDIT $($chatPart).claude/team/state.md (the shared board), do not append: move finished or invalid lines to the archive file next to it ($arch), refresh stale lines (dates, status, pending approvals, running agents), merge duplicates, add new decisions, pending work and user requests from the recent messages; the updated: line is set by the hook. state.md holds only the current situation: move any lasting rule or must-not-forget fact out of it, to .claude/team/shared/lead-rules.md (printed at every start and after each compaction) or routing.md Learned rules. $stateInfo (2) Sub-agents:"
   $tail = " Prune flagged memories (keep reusable general rules, move per-task logs to an archive file in the same folder, fix stale or wrong facts and machine-specific absolute paths) yourself where you may write, else delegate; move idle agent-state files to agent-state/_archive/. Then tell the user ONE short line only, e.g. 'state updated'."
   $flags = @()
   foreach ($m in @(Get-AgentMemoryReport $Project)) {
@@ -1634,6 +1634,12 @@ function Get-UpkeepProblems {
     }
     $msgs = @(Get-BoardMessages $Team $ChatId)
     if ($msgs.Count -gt 0) { $p += ("message(s) for you on the board: " + (($msgs | Select-Object -First 2) -join ' | ')) }
+    # Tasks of a closed chat: said once at session start used to be forgotten, so it repeats until taken over.
+    $orph = @(Get-OrphanTasks $Team @(Get-Chats $Team))
+    if ($orph.Count -gt 0) {
+      $show = @($orph | Select-Object -First 2 | ForEach-Object { if ($_.Length -gt 90) { $_.Substring(0, 90) + '...' } else { $_ } })
+      $p += ("$($orph.Count) open task(s) on the board owned by a closed chat: take them over (owner: $ChatId), hand them to another chat or close them: " + ($show -join ' | '))
+    }
   }
   if ($SkipCovered) { return $p }
   $mm = Get-AgentStateMismatch $Team
@@ -1649,6 +1655,44 @@ function Get-UpkeepNag {
   $t = 'agent-crew upkeep, still open: ' + (($Problems | Select-Object -First 5) -join '; ') + '. Fix it yourself in this reply (housekeeping: do not ask the user whether to do it), then tell the user one short line of what you changed.'
   if ($t.Length -gt 900) { $t = $t.Substring(0, 897) + '...' }
   return $t
+}
+
+function Get-ShellTeamWrites {
+  # Team files a Bash or PowerShell command writes in place (sed -i, perl -i, tee, a > or >> redirect, Set-Content,
+  # Add-Content, Out-File), as paths relative to the project root. Empty when it only reads them.
+  param([string]$Command)
+  $out = @()
+  if (-not $Command) { return $out }
+  $file = '(?:state\.md|chats[\\/][0-9A-Za-z_-]+\.md|routing\.md|roster\.md|lead-rules\.md)'
+  $inPlace = $Command -match '(?i)\bsed\b[^|;&]*\s-[a-z]*i|\bperl\b[^|;&]*\s-[a-z]*i|\bawk\b[^|;&]*-i\s*inplace|\btee\b|Set-Content|Add-Content|Out-File'
+  $names = @()
+  if ($inPlace) {
+    foreach ($m in [regex]::Matches($Command, $file)) { $names += $m.Value }
+  }
+  foreach ($m in [regex]::Matches($Command, ">{1,2}\s*['`"]?[^\s;|&'`"]*?($file)")) { $names += $m.Groups[1].Value }
+  foreach ($n in $names) {
+    $n = $n -replace '\\', '/'
+    $rel = if ($n -like 'lead-rules.md') { '.claude/team/shared/lead-rules.md' } else { ".claude/team/$n" }
+    if ($out -notcontains $rel) { $out += $rel }
+  }
+  return $out
+}
+
+function Set-UpdatedStamp {
+  # Sets the `updated:` line of a state file (state.md, chats/<id>.md) to the real time in UTC, so a stale or guessed
+  # date cannot mislead a later reader or the compaction. Only an existing line (the templates have one) is changed;
+  # a file without it is left alone. True when changed.
+  param([string]$Path)
+  if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+  $text = [System.IO.File]::ReadAllText($Path)
+  $stamp = 'updated: ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) + 'Z'
+  $ms = ([regex]'(?m)^updated:[^\r\n]*').Matches($text)
+  if ($ms.Count -eq 0) { return $false }
+  $last = $ms[$ms.Count - 1]
+  if ($last.Value.Trim() -eq $stamp) { return $false }
+  $new = $text.Substring(0, $last.Index) + $stamp + $text.Substring($last.Index + $last.Length)
+  [System.IO.File]::WriteAllText($Path, $new, (New-Object System.Text.UTF8Encoding($false)))
+  return $true
 }
 
 function Get-LeadInstructions {

@@ -18,7 +18,7 @@ The installer registers these hooks once, in the user's `settings.json`; they ru
 | `routing-check` | PreToolUse `Agent\|Task` (the lead only) | Refuses a subagent call without `model`, or with a model no `routing.md` row gives that agent, and names the row to add. |
 | `ram-guard` | PreToolUse `Agent\|Task`, and `Bash` / `PowerShell` with an `if` filter | Blocks new heavy work while free memory is low. See [RAM guard](ram-guard.md). |
 | `no-session-links` | PreToolUse `Bash` / `PowerShell` with `if` filters `*git *`, `*gh *` | Blocks commits and PR/issue text that contain a Claude session link. |
-| `check-caps` | PostToolUse, same matcher as `guard-paths` | Warns when `state.md`, `routing.md` or `roster.md` is over its cap, and about `state.md` lines over 200 characters. |
+| `check-caps` | PostToolUse, same matcher as `guard-paths`, and `Bash` / `PowerShell` with `if` filters on team file names | Warns when `state.md`, `routing.md`, `roster.md` or a chat file is over its cap, and about `state.md` lines over 200 characters; sets the `updated:` line to the real time; reminds to use Edit/Write when a shell command wrote a team file. |
 | `agent-return` | PostToolUse `Agent\|Task` (the lead only) | Each time a subagent starts in the background or returns, reminds the lead to update `state.md`. |
 | `pre-compact` | PreCompact | Snapshots `state.md` (newest 5 kept) and tells the summary what to keep, including what happened since `state.md` was last written; in a subagent, keeps its state file. |
 | `post-compact` | PostCompact | Appends the trigger, who was compacted (lead or subagent) and the summary to `compact_log.md` (newest 20 kept). |
@@ -85,6 +85,14 @@ work in one project:
   is closed is shown to the others as an orphan to take over.
 
 
+- **`check-caps` and shell writes.** After a write to `state.md` or a chat file, the hook sets its `updated:` line
+  to the real time in UTC (in a real project the lead wrote guessed times, once a day ahead, and the compaction
+  decides by them what is newer). It also runs after a `Bash` / `PowerShell` command whose text names a team state
+  file (`if` filters `*state.md*`, `*chats/*`, `*routing.md*`, `*roster.md*`, `*lead-rules.md*`); when the command
+  wrote one in place (`sed -i`, `perl -i`, `tee`, `>` / `>>`, `Set-Content`, `Add-Content`, `Out-File`) it runs the
+  same checks and reminds the lead to use Edit or Write. In that project most state edits were line-number `sed`
+  commands: they skip Claude Code's changed-since-read check, which keeps two chats from overwriting each other,
+  and the cap checks. Nothing is blocked.
 - **Work clock.** Every main-session edit (`check-caps`), agent start or return (`agent-return`) and prompt
   (`state-upkeep`) is a tick. Time between two ticks counts as work when the gap is at most 5 minutes; longer gaps
   are idle and not counted; the total adds up across bursts and starts again from 0 whenever the lead writes its
@@ -118,14 +126,15 @@ Decisions, Files; at most 25 lines), to re-read after a compaction, and gives ev
 ## state-upkeep
 
 Runs in the main session only (so for the lead). On **every** prompt it checks the state files; while something is
-wrong (the board or the chat file over its caps, a message for this chat, an agent state that disagrees with the
-state files) it adds a short reminder, repeated until the problem is gone, and the lead fixes it itself without
+wrong (the board or the chat file over its caps, a message for this chat, an open task owned by a closed chat, an
+agent state that disagrees with the state files) it adds a short reminder, repeated until the problem is gone, and the lead fixes it itself without
 asking the user and tells the user one short line. It also counts the prompts of each session in
 `.claude/team/.state-upkeep.json` (gitignored, newest 20 sessions), and every 5th prompt (`state_upkeep_every` in
 `session.json`; `0` = off, which also stops the short reminders) it adds the full reminder (under 2000 characters):
 
-- edit `state.md` instead of appending (archive finished lines, refresh stale ones, merge duplicates, add new
-  decisions, refresh `updated:`), with its line count, its `updated:` value and the hours since the last edit;
+- with the Edit tool, edit `state.md` instead of appending (archive finished lines, refresh stale ones, merge
+  duplicates, add new decisions) and the chat file (rewrite Working on, delete finished Next items), with the
+  board's line count, its `updated:` value and the hours since the last edit;
 - check the subagents: it lists only `.claude/agent-memory/*/MEMORY.md` files over 60 lines or 12 KB, with lines
   dated over 14 days ago or machine-specific absolute paths, and `agent-state/*.md` files older than a day whose
   agent id is not in `state.md` (to move to `agent-state/_archive/`);

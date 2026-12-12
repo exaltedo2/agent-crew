@@ -42,7 +42,7 @@ try {
   if ($resp -match 'async_launched') {
     $msg = "agent-crew: $label started in the background. Add it to Running agents in $where (agent id, task, report path) in this reply."
   } else {
-    $msg = "agent-crew: $label returned. In this reply, yourself: remove it from Running agents in $where, note the outcome in one line (close the task on the board if it is done), refresh updated:."
+    $msg = "agent-crew: $label returned. In this reply, yourself: remove it from Running agents in $where, note the outcome in one line (close the task on the board if it is done)."
   }
   if ($fresh) { $msg += " $fresh" } else { $msg += ' state.md is missing: create it from templates/state.md of agent-crew.' }
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat); if ($nag) { $msg += ' ' + $nag } } catch { }

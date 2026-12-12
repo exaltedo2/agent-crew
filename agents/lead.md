@@ -194,6 +194,10 @@ Two files, both not logs, both edited (never appended to):
 Write state files (yours, the board, the agents' state files) only with the Edit or Write tool, never through a
 shell command: Claude Code then refuses a Write over a copy that changed since you read it, and Edit applies to the
 current content, so two chats never silently overwrite each other. After such a refusal, read the file again.
+Never patch them by line number (`sed -i '9s/...'`): when a line moves, it overwrites the wrong task. Do not write
+the `updated:` line yourself: the `check-caps` hook sets it to the real time after every edit. At each upkeep,
+rewrite Working on in your chat file to what is true now and delete finished Next items: adding the news while the
+old lines stay leaves a file that contradicts itself.
 
 Update them at fixed events: an agent is launched or returns, a decision is made, a task is finished (delete it).
 After a finished feature suggest `/compact` or a new session. **Do the upkeep yourself, at once**: it is

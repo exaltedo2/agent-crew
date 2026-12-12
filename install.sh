@@ -93,6 +93,7 @@ if scan_all: plan.append(("PreToolUse", "Bash|PowerShell", "ram-guard", None))
 else:
     for tool in ("Bash", "PowerShell"):
         for g in globs: plan.append(("PreToolUse", tool, "ram-guard", "%s(%s)" % (tool, g)))
+TEAM_FILE_GLOBS = ("*state.md*", "*chats/*", "*chats\\*", "*routing.md*", "*roster.md*", "*lead-rules.md*")
 for tool in ("Bash", "PowerShell"):
     for g in ("*git *", "*gh *"):
         plan.append(("PreToolUse", tool, "no-session-links", "%s(%s)" % (tool, g)))
@@ -101,6 +102,10 @@ plan += [("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "check-caps", None
          ("PreCompact", None, "pre-compact", None), ("PostCompact", None, "post-compact", None),
          ("SessionStart", None, "session-start", None), ("UserPromptSubmit", None, "state-upkeep", None),
          ("SubagentStart", None, "subagent-start", None), ("SessionEnd", None, "session-end", None)]
+# check-caps also sees shell commands that name a team state file (a sed -i on state.md skipped every check).
+for tool in ("Bash", "PowerShell"):
+    for g in TEAM_FILE_GLOBS:
+        plan.append(("PostToolUse", tool, "check-caps", "%s(%s)" % (tool, g)))
 def cmd(s): return 'pwsh -NoProfile -ExecutionPolicy Bypass -File "%s/hooks/%s.ps1"' % (crew, s)
 ours_cmds = set(cmd(p[2]) for p in plan)
 class Ours:

@@ -76,6 +76,12 @@ $HookPlan += @(
   @{ Event = 'UserPromptSubmit'; Matcher = $null; Script = 'state-upkeep'; If = $null },
   @{ Event = 'SubagentStart'; Matcher = $null; Script = 'subagent-start'; If = $null }
 )
+# check-caps also sees shell commands that name a team state file (a sed -i on state.md skipped every check).
+foreach ($tool in 'Bash', 'PowerShell') {
+  foreach ($glob in '*state.md*', '*chats/*', '*chats\*', '*routing.md*', '*roster.md*', '*lead-rules.md*') {
+    $HookPlan += @{ Event = 'PostToolUse'; Matcher = $tool; Script = 'check-caps'; If = "$tool($glob)" }
+  }
+}
 
 # ---------- helpers ----------
 

@@ -4,6 +4,23 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 1.2.0 - 2026-12-12
+
+From a day of real use (a video production project, one long chat across an account switch):
+
+- `check-caps` also runs after a `Bash` / `PowerShell` command that names a team state file (`if` filters, so other
+  commands start nothing). When the command wrote one in place (`sed -i`, `perl -i`, `tee`, `>` / `>>`,
+  `Set-Content`, `Add-Content`, `Out-File`), it runs the cap checks and reminds the lead to use Edit or Write. Most
+  state edits had been line-number `sed` commands, which skip Claude Code's changed-since-read check and the caps.
+  Nothing is blocked.
+- `check-caps` sets the `updated:` line of `state.md` and of a chat file to the real time in UTC after every write.
+  The lead had written guessed times, once a day ahead; reminders no longer ask it to refresh the line.
+- Open tasks on the board owned by a closed chat are part of the repeated upkeep reminder until they are taken
+  over, handed on or closed. Before, they were listed once at session start and stayed with a closed chat.
+- The full upkeep reminder and `lead.md` ask to rewrite Working on in the chat file and delete finished Next items:
+  the chat file had kept "rejected" and "finish the set" lines next to "uploaded".
+- Re-run the installer and restart Claude Code for the new hook entries.
+
 ## 1.1.1 - 2026-12-11
 
 - The rules review in every full upkeep reminder also checks each rule's audience: one agent's rule belongs in its
