@@ -22,7 +22,7 @@ The installer registers these hooks once, in the user's `settings.json`; they ru
 | `agent-return` | PostToolUse `Agent\|Task` (the lead only) | Each time a subagent starts in the background or returns, reminds the lead to update `state.md`. |
 | `pre-compact` | PreCompact | Snapshots `state.md` (newest 5 kept) and tells the summary what to keep, including what happened since `state.md` was last written; in a subagent, keeps its state file. |
 | `post-compact` | PostCompact | Appends the trigger, who was compacted (lead or subagent) and the summary to `compact_log.md` (newest 20 kept). |
-| `session-start` | SessionStart | Gives a normal session the lead's instructions (so it works like `--agent lead`, also after a compaction); registers the chat and lists the other chats, messages and orphan tasks; after a compaction prints the board and the chat file as the base; nags for the retro, syncs compact windows, prints the lead's shared notes. |
+| `session-start` | SessionStart | Makes the project's main session start as the lead (`"agent": "lead"` in `settings.local.json`) and, until that applies, points a normal session to the lead file (also after a compaction); registers the chat and lists the other chats, messages and orphan tasks; after a compaction prints the board and the chat file as the base; nags for the retro, syncs compact windows, prints the lead's shared notes. |
 | `session-end` | SessionEnd | Marks the chat closed so the other chats know at once. |
 | `subagent-start` | SubagentStart | Gives each writing subagent its own state file and every subagent its shared notes. |
 | `state-upkeep` | UserPromptSubmit | On every prompt while a state problem is open, a short reminder until it is fixed; every 5th prompt, the full tidy-up reminder. |
@@ -115,7 +115,13 @@ work in one project:
     its cap, and notes a version mismatch with `PROJECT.md` `agent_crew_version`;
   - copies the compact windows from `session.json` into the project settings (see
     [Context windows](context-windows.md));
-  - prints the shared notes for the lead.
+  - prints the shared notes for the lead;
+  - adds `"agent": "lead"` to the project's `.claude/settings.local.json` (an existing `agent` key is left alone;
+    opt out with `"lead_as_main_agent": false` in `.claude/team/session.json`), so Claude Code loads the lead file
+    as the system prompt from the next session start. Until then a normal session is told to read the lead file.
+  - Everything it prints is one message under 9000 characters: Claude Code keeps a hook output in the context only
+    up to about 10,000 characters and shows a short preview of a longer one. When the board, the chat file or the
+    notes would push it over, they are replaced by "read <file>" pointers.
 
 ## subagent-start
 
