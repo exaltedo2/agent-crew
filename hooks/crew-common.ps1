@@ -1695,18 +1695,114 @@ function Set-UpdatedStamp {
   return $true
 }
 
-function Get-LeadInstructions {
-  # The body of the lead's agent file (front matter removed): the project's .claude/agents/lead.md if it has one,
-  # else the user's <config>/agents/lead.md. '' when none is found.
+function Get-LeadFile {
+  # The lead's agent file: the project's .claude/agents/lead.md if it has one, else the user's
+  # <config>/agents/lead.md. '' when none is found.
   param([string]$Root)
   $cands = @((Join-Path $Root '.claude/agents/lead.md')) + @(Get-UserClaudeHomes | ForEach-Object { Join-Path $_ 'agents/lead.md' })
-  foreach ($f in $cands) {
-    if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { continue }
-    $t = [System.IO.File]::ReadAllText($f)
-    if ($t -match '^\s*---\r?\n[\s\S]*?\r?\n---\r?\n') { $t = $t.Substring($Matches[0].Length) }
-    return $t.Trim()
-  }
+  foreach ($f in $cands) { if (Test-Path -LiteralPath $f -PathType Leaf) { return $f } }
   return ''
+}
+
+function Get-LeadInstructions {
+  # The body of the lead's agent file (front matter removed). '' when none is found.
+  param([string]$Root)
+  $f = Get-LeadFile $Root
+  if (-not $f) { return '' }
+  $t = [System.IO.File]::ReadAllText($f)
+  if ($t -match '^\s*---\r?\n[\s\S]*?\r?\n---\r?\n') { $t = $t.Substring($Matches[0].Length) }
+  return $t.Trim()
+}
+
+# ---------- hook output size ----------
+# Claude Code keeps a hook's stdout in the context only up to about 10,000 characters; a longer output is saved to a
+# file and the model sees a ~2 KB preview of it (measured: 9,534 characters came through, 11.9 KB did not). So a
+# SessionStart message that pastes the lead's instructions or whole team files silently loses most of them.
+$script:HookOutputCap = 9000
+
+function Write-CappedOutput {
+  # Prints the parts (in order) as one message under $script:HookOutputCap characters. Each part is a string or
+  # @{ Text = '...'; Short = '...' }: when the whole is too long, the biggest parts that have a Short are replaced by
+  # it (a pointer such as "read <file>") until it fits; what still does not fit is cut with a note.
+  param([object[]]$Parts, [int]$Cap = $script:HookOutputCap)
+  $items = @()
+  foreach ($p in $Parts) {
+    if ($null -eq $p) { continue }
+    if ($p -is [hashtable]) { if ($p.Text) { $items += @{ Text = [string]$p.Text; Short = $p.Short } } }
+    elseif ([string]$p) { $items += @{ Text = [string]$p; Short = $null } }
+  }
+  $len = { param($xs) ($xs | ForEach-Object { $_.Text.Length + 1 } | Measure-Object -Sum).Sum }
+  while ((& $len $items) -gt $Cap) {
+    $big = $items | Where-Object { $_.Short -and $_.Text -ne $_.Short } | Sort-Object { $_.Text.Length } -Descending | Select-Object -First 1
+    if (-not $big) { break }
+    $big.Text = [string]$big.Short
+  }
+  $text = ($items | ForEach-Object { $_.Text }) -join "`n"
+  if ($text.Length -gt $Cap) {
+    $note = "`n[agent-crew: message cut at $Cap characters; Claude Code would hide a longer hook output]"
+    $text = $text.Substring(0, $Cap - $note.Length) + $note
+  }
+  if ($text) { Write-Output $text }
+}
+
+# ---------- the main session runs as the lead ----------
+function Set-ProjectAgentSetting {
+  # Adds "agent": "<Name>" to <project>/.claude/settings.local.json so Claude Code starts the main session as that
+  # agent (its file becomes the system prompt: complete, cached, and kept through compactions). An existing "agent"
+  # key is the user's choice and is never changed. The file is edited as text: the key is inserted right after the
+  # opening brace, everything else stays byte for byte. Returns 'created', 'changed', 'kept' (a key exists),
+  # 'unreadable' (not plain valid JSON) or 'failed'.
+  param([string]$Project, [string]$Name = 'lead')
+  $path = Join-Path $Project '.claude/settings.local.json'
+  $utf8 = New-Object System.Text.UTF8Encoding($false)
+  $existed = Test-Path -LiteralPath $path -PathType Leaf
+  try {
+    if ($existed) {
+      $text = $utf8.GetString([System.IO.File]::ReadAllBytes($path))
+      $j = $null
+      try { $j = $text.TrimStart([char]0xFEFF) | ConvertFrom-Json -ErrorAction Stop } catch { return 'unreadable' }
+      if ($null -eq $j -or $j -is [array] -or $j -is [string] -or $j -is [ValueType]) { return 'unreadable' }
+      if ($j.PSObject.Properties['agent']) { return 'kept' }
+      $open = $text.IndexOf('{')
+      if ($open -lt 0) { return 'unreadable' }
+      $k = $open + 1; $ws = ''
+      while ($k -lt $text.Length -and [char]::IsWhiteSpace($text[$k])) { $ws += $text[$k]; $k++ }
+      if (-not $ws) { $ws = ' ' }
+      $empty = ($k -lt $text.Length -and $text[$k] -eq '}')
+      $ins = if ($empty) { "$ws`"agent`": `"$Name`"$ws" } else { "$ws`"agent`": `"$Name`",$ws" }
+      $new = $text.Substring(0, $open + 1) + $ins + $text.Substring($k)
+    } else {
+      $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path)
+      $new = "{`n  `"agent`": `"$Name`"`n}`n"
+    }
+    $tmp = "$path.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
+    [System.IO.File]::WriteAllBytes($tmp, $utf8.GetBytes($new))
+    for ($try = 1; $try -le 5; $try++) {
+      try {
+        if ($existed) { [System.IO.File]::Replace($tmp, $path, [NullString]::Value) } else { [System.IO.File]::Move($tmp, $path) }
+        if ($existed) { return 'changed' } else { return 'created' }
+      } catch {
+        if ($try -eq 5) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; return 'failed' }
+        Start-Sleep -Milliseconds (50 * $try)
+      }
+    }
+  } catch { return 'failed' }
+  return 'failed'
+}
+
+function Invoke-LeadAgentSync {
+  # SessionStart: makes the project's main session start as the lead (settings.local.json "agent": "lead") unless
+  # .claude/team/session.json says "lead_as_main_agent": false. Returns the lines to print (possibly none).
+  param([string]$Team, [string]$Project)
+  $j = Read-JsonFile (Join-Path $Team 'session.json')
+  if ($j -and $j.PSObject.Properties['lead_as_main_agent'] -and $j.lead_as_main_agent -eq $false) { return @() }
+  if (-not (Get-LeadFile $Project)) { return @() }
+  $res = Set-ProjectAgentSetting $Project 'lead'
+  if ($res -eq 'created' -or $res -eq 'changed') {
+    return @('agent-crew: set "agent": "lead" in .claude/settings.local.json: from the next session start Claude Code loads the lead instructions as the system prompt (whole, and kept through compactions). Opt out with "lead_as_main_agent": false in .claude/team/session.json and remove the key.')
+  }
+  if ($res -eq 'unreadable') { return @('agent-crew: .claude/settings.local.json is not plain valid JSON (comments?); "agent": "lead" was not added, so this chat gets the lead instructions only by reading the lead file.') }
+  return @()
 }
 
 # ---------- routing rows (routing-check hook) ----------

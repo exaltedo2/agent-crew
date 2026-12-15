@@ -4,6 +4,36 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 1.2.1 - 2026-12-15
+
+From two more days of real use (the same video production project; transcripts measured, not guessed):
+
+- **Fix: a normal session never got most of the lead's instructions.** `session-start` pasted the whole `lead.md`
+  (21 KB) plus the board into its output, 30-40 KB in all. Claude Code keeps a hook output in the context only up to
+  about 10,000 characters; a longer one is saved to a file and the model sees a ~2 KB preview. In the project's last
+  chat this happened at every start and every compaction, and the lead never opened the file: it worked from hook
+  reminders alone, which explains much of the waste below.
+  - `session-start` now adds `"agent": "lead"` to the project's `.claude/settings.local.json`, so Claude Code starts
+    the main session as the lead: `lead.md` becomes the system prompt, whole, cached and kept through compactions. An
+    existing `agent` key is left alone; opt out with `"lead_as_main_agent": false` in `.claude/team/session.json`.
+  - Until that applies (it needs a session restart) a normal session gets a one-line pointer: read the lead file now,
+    and again after a compaction.
+  - Everything `session-start` prints is one message under 9000 characters (`Write-CappedOutput`): a board, chat file
+    or notes that would push it over are replaced by "read <file>" pointers. A test keeps it under the limit.
+- `lead.md` has no `tools:` list any more. As the main session a list would also switch off MCP servers (a browser,
+  an editor bridge) and the other built-in tools the lead used; "nothing is forbidden" now holds for tools too.
+  Strict mode is still enforced by its hook.
+- `lead.md` "Stay responsive" (replaces the duplicate "When NOT to delegate" section), from measured turns: the lead
+  sat in foreground renders, uploads and audio generation for 5-10 minutes each (about 4.5 hours over two days) and
+  answered a question only after a 7-minute upload; it re-rendered a whole video five times for small fixes, ran
+  trial and error in its own context and scanned a whole disk for a model file. Now: commands that may take more
+  than a minute or two run in the background or go to an agent; a question is answered first; trial and error goes
+  to an agent with a success check; only the changed parts are rebuilt; no disk-wide scans.
+- `lead.md` "Cheap reading": do not read again a file whose current content is already in the context (the chat file
+  was read 38 times in one chat); edit it directly.
+- After updating: re-run the installer, then restart Claude Code in each project once (the first start writes the
+  setting, the next one runs as the lead).
+
 ## 1.2.0 - 2026-12-12
 
 From a day of real use (a video production project, one long chat across an account switch):

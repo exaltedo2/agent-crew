@@ -184,9 +184,10 @@ try {
   [System.IO.File]::WriteAllText((Join-Path $cur 'claude-home\settings.json'), '{ "cleanupPeriodDays": 180 }')
   $r = Invoke-Check @('-Project', $cur, '-ClaudeHome', (Join-Path $cur 'claude-home'))
   Check 'check-team: 90+ days of retention gives no INFO' ($r.Out -notmatch 'transcripts are kept') $r.Out
-  # The lead needs Skill in its tools list; the shipped lead.md has it.
+  # The shipped lead.md has no tools list: as the main session it keeps every tool, MCP servers included
+  # (a list would drop them). A lead file that does have a list must include Skill.
   $leadTools = (Get-Content (Join-Path $Root 'agents\lead.md') | Where-Object { $_ -match '^tools:' } | Select-Object -First 1)
-  Check 'shipped lead.md allows the Skill tool' ($leadTools -match '\bSkill\b')
+  Check 'shipped lead.md has no tools list (keeps every tool, MCP included)' (-not $leadTools)
   $noSkill = Join-Path $Work 'noskill'
   Copy-Item -Recurse $ok $noSkill
   [System.IO.File]::WriteAllText((Join-Path $noSkill 'claude-home\agents\lead.md'), "---`nname: lead`ndescription: Fixture agent lead.`ntools: Read`n---`nBody.`n")
@@ -984,12 +985,38 @@ try {
   # a normal session gets the lead's instructions (at start and after a compaction); an --agent lead session does not
   New-Item -ItemType Directory -Force -Path (Join-Path $ch '.claude/agents') | Out-Null
   [System.IO.File]::WriteAllText((Join-Path $ch '.claude/agents/lead.md'), "---`nname: lead`ndescription: x`n---`nLEAD-BODY-MARKER`n")
+  $chSet = Join-Path $ch '.claude/settings.local.json'
+  $chSetBefore = if (Test-Path -LiteralPath $chSet) { [System.IO.File]::ReadAllText($chSet) } else { $null }
+  if ($chSetBefore -ne $null) { Remove-Item -LiteralPath $chSet }
   $r = Chat-Start 'aaaa1111-0000-0000' 'startup'
-  Check 'normal session: session-start gives it the lead instructions without front matter' (($r.Out -match 'works exactly like `claude --agent lead`') -and ($r.Out -match 'LEAD-BODY-MARKER') -and ($r.Out -notmatch 'name: lead')) $r.Out
+  Check 'normal session: session-start points it to the lead file instead of pasting it' (($r.Out -match 'works exactly like `claude --agent lead`') -and ($r.Out -match 'agents[\\/]lead\.md') -and ($r.Out -match 'Read that whole file now') -and ($r.Out -notmatch 'LEAD-BODY-MARKER')) $r.Out
+  $sv = Get-Content -Raw -LiteralPath $chSet | ConvertFrom-Json
+  Check 'normal session: session-start adds "agent": "lead" to settings.local.json and says so' (($sv.agent -eq 'lead') -and ($r.Out -match 'next session start')) $r.Out
+  [System.IO.File]::WriteAllText($chSet, '{ "agent": "other", "x": 1 }')
+  $r = Chat-Start 'aaaa1111-0000-0000' 'startup'
+  Check 'normal session: an existing "agent" setting is the user''s and stays' (((Get-Content -Raw -LiteralPath $chSet).Trim() -eq '{ "agent": "other", "x": 1 }') -and ($r.Out -notmatch 'set "agent"')) $r.Out
+  [System.IO.File]::WriteAllText($chSet, '{ "x": 1 }')
+  [System.IO.File]::WriteAllText((Join-Path $chT 'session.json'), '{ "lead_as_main_agent": false }')
+  $r = Chat-Start 'aaaa1111-0000-0000' 'startup'
+  Check 'normal session: lead_as_main_agent false in session.json opts out' ((Get-Content -Raw -LiteralPath $chSet).Trim() -eq '{ "x": 1 }') $r.Out
+  Remove-Item -LiteralPath (Join-Path $chT 'session.json')
+  [System.IO.File]::WriteAllText($chSet, "{`n  `"x`": 1`n}")
+  $r = Chat-Start 'aaaa1111-0000-0000' 'resume'
+  $sv = Get-Content -Raw -LiteralPath $chSet | ConvertFrom-Json
+  Check 'normal session: the agent key is inserted and every other key kept' (($sv.agent -eq 'lead') -and ($sv.x -eq 1)) (Get-Content -Raw -LiteralPath $chSet)
   $r = Chat-Start 'aaaa1111-0000-0000' 'compact'
-  Check 'normal session: the lead instructions come back after a compaction' ($r.Out -match 'LEAD-BODY-MARKER') $r.Out
+  Check 'normal session: after a compaction it is told to read the lead file again' (($r.Out -match 'read the file again') -and ($r.Out -notmatch 'LEAD-BODY-MARKER')) $r.Out
   $r = Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"SessionStart","source":"startup","session_id":"aaaa1111-0000-0000","agent_type":"lead"}')
-  Check 'normal session: an --agent lead session does not get them twice' ($r.Out -notmatch 'LEAD-BODY-MARKER') $r.Out
+  Check 'normal session: an --agent lead session is not pointed to the file' ($r.Out -notmatch 'Read that whole file') $r.Out
+  if ($chSetBefore -ne $null) { [System.IO.File]::WriteAllText($chSet, $chSetBefore) } else { Remove-Item -LiteralPath $chSet -ErrorAction SilentlyContinue }
+  # the whole session-start message stays under Claude Code's hook output limit, even with a big board and notes
+  $spBig = Join-Path $chT 'state.md'; $spBigBefore = [System.IO.File]::ReadAllText($spBig)
+  [System.IO.File]::WriteAllText($spBig, ("# State`n" + (('- [ ] ' + ('x' * 190) + "`n") * 60)))
+  $r = Chat-Start 'aaaa1111-0000-0000' 'compact'
+  Check 'output cap: a compaction message with a huge board stays under 9000 characters and points to the file' (($r.Out.Length -le 9100) -and ($r.Out -match 'read \.claude/team/state\.md now')) ("len " + $r.Out.Length)
+  [System.IO.File]::WriteAllText($spBig, $spBigBefore)
+  $capOut = & { . (Join-Path $hooks 'crew-common.ps1'); Write-CappedOutput @(('a' * 6000), @{ Text = ('b' * 6000); Short = 'SHORT-B' }, ('c' * 5000)) }
+  Check 'output cap: Write-CappedOutput swaps in the pointer, then cuts what still does not fit, with a note' ((($capOut -join "`n").Length -le 9000) -and (($capOut -join "`n") -match 'SHORT-B') -and (($capOut -join "`n") -match 'message cut at 9000')) ("len " + ($capOut -join "`n").Length)
   # strict mode is announced to the lead at start
   [System.IO.File]::WriteAllText((Join-Path $chT 'PROJECT.md'), "---`nstrict_mode: true`n---`n# P`n")
   $r = Chat-Start 'aaaa1111-0000-0000' 'resume'

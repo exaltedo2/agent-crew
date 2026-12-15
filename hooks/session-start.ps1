@@ -8,6 +8,9 @@
     PROJECT.md agent_crew_version differs from the installed VERSION.
   Both paths also print the shared notes meant for the lead (.claude/team/shared/*.md with `for:` naming
   `lead` or `all`), since the lead is the main session and gets no SubagentStart.
+  A normal session (not --agent lead) is pointed to the lead file, and "agent": "lead" is added to the project's
+  settings.local.json so later sessions load it as the system prompt. All output is one message under the hook
+  output limit (Write-CappedOutput): longer parts are replaced by "read <file>" pointers.
   Also copies .claude/team/session.json lead_compact_window into the project settings.local.json autoCompactWindow,
   and agent_compact_windows into the front matter of the project's own .claude/agents/<name>.md files.
   No-op without .claude/team.
@@ -16,10 +19,6 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'crew-common.ps1')
 Set-HookOutputUtf8
 $retroDays = 7
-
-function Write-LeadSharedNotes([string]$Team) {
-  try { $s = Get-SharedBrief $Team 'lead'; if ($s) { Write-Output $s } } catch { }
-}
 
 try {
   $in = Read-HookInput
@@ -36,17 +35,25 @@ try {
   $chatBrief = ''
   try { $chatBrief = Get-ChatBrief $team $chat } catch { }
 
-  # A normal session (not `claude --agent lead`) is the lead too: give it the lead's instructions, at start and
-  # again after every compaction (an --agent session has them as its system prompt; here the summary would drop them).
+  # Everything goes out as ONE message under Claude Code's hook output limit (see Write-CappedOutput): a longer
+  # one is hidden behind a short preview, and the lead would silently miss most of it.
+  $parts = New-Object System.Collections.ArrayList
+  $shared = ''
+  try { $shared = Get-SharedBrief $team 'lead' } catch { }
+
+  # A normal session (not `claude --agent lead`) is the lead too. The lasting fix is "agent": "lead" in the project's
+  # settings.local.json (Claude Code then loads lead.md as the system prompt); until that applies, point this chat to
+  # the file: pasting it here would exceed the hook output limit.
   $isSubagent = ($in -and $in.PSObject.Properties['agent_id'] -and $in.agent_id)
+  if (-not $isSubagent -and $source -ne 'compact') {
+    foreach ($line in @(Invoke-LeadAgentSync $team $root)) { [void]$parts.Add($line) }
+  }
   if (-not $isSubagent -and (Get-AgentName $(if ($in) { $in.agent_type } else { $null })) -ne 'lead') {
-    $lead = ''
-    try { $lead = Get-LeadInstructions $root } catch { }
-    if ($lead) {
-      Write-Output 'agent-crew: this chat is the lead of the project''s agent team (a normal session works exactly like `claude --agent lead`). Your instructions, from the lead agent file:'
-      Write-Output '----- lead instructions -----'
-      Write-Output $lead
-      Write-Output '----- end of lead instructions -----'
+    $lf = ''
+    try { $lf = Get-LeadFile $root } catch { }
+    if ($lf) {
+      $again = if ($source -eq 'compact') { ' The compaction dropped them, so read the file again.' } else { '' }
+      [void]$parts.Add("agent-crew: this chat is the lead of the project's agent team (a normal session works exactly like ``claude --agent lead``). Your instructions are in $lf (too long for a hook message): Read that whole file now, before anything else, and follow it.$again")
     }
   }
 
@@ -54,29 +61,26 @@ try {
     $state = Join-Path $team 'state.md'
     $fresh = ''
     try { $fresh = Get-StateFreshness $team } catch { }
-    Write-Output ('agent-crew: this session was just compacted. Rebuild your picture from the files below plus the summary: state.md is the base, together with this chat''s file, for open tasks, running agents and decisions; what the summary says happened after state.md was last written (its "Since state.md was last written" section) is newer and wins. Before anything else, in this reply, edit state.md so it is current again, and your chat file (do not append; rewrite Working on). ' + $fresh)
+    [void]$parts.Add('agent-crew: this session was just compacted. Rebuild your picture from the files below plus the summary: state.md is the base, together with this chat''s file, for open tasks, running agents and decisions; what the summary says happened after state.md was last written (its "Since state.md was last written" section) is newer and wins. Before anything else, in this reply, edit state.md so it is current again, and your chat file (do not append; rewrite Working on). ' + $fresh)
     if (Test-Path -LiteralPath $state -PathType Leaf) {
-      Write-Output '----- .claude/team/state.md (shared board) -----'
-      Write-Output ([System.IO.File]::ReadAllText($state))
-      Write-Output '----- end of state.md -----'
+      [void]$parts.Add(@{ Text = "----- .claude/team/state.md (shared board) -----`n" + [System.IO.File]::ReadAllText($state).TrimEnd() + "`n----- end of state.md -----"; Short = 'agent-crew: read .claude/team/state.md now (too long to print here).' })
     }
     if ($chat) {
       $cf = Get-ChatStatePath $team $chat
       if (Test-Path -LiteralPath $cf -PathType Leaf) {
-        Write-Output "----- .claude/team/chats/$chat.md (this chat) -----"
-        Write-Output ([System.IO.File]::ReadAllText($cf))
-        Write-Output '----- end of chat file -----'
+        [void]$parts.Add(@{ Text = "----- .claude/team/chats/$chat.md (this chat) -----`n" + [System.IO.File]::ReadAllText($cf).TrimEnd() + "`n----- end of chat file -----"; Short = "agent-crew: read .claude/team/chats/$chat.md now (too long to print here)." })
       }
     }
-    if ($chatBrief) { Write-Output $chatBrief }
-    Write-LeadSharedNotes $team
+    if ($chatBrief) { [void]$parts.Add(@{ Text = $chatBrief; Short = 'agent-crew: the other chats and messages did not fit here: read the board and .claude/team/chats/.' }) }
+    if ($shared) { [void]$parts.Add(@{ Text = $shared; Short = 'agent-crew: your shared notes did not fit here: read .claude/team/shared/*.md for: [lead] or [all] now.' }) }
+    Write-CappedOutput $parts.ToArray()
     exit 0
   }
 
   # The lead owns its compact window (.claude/team/session.json): copy it into the project settings.
-  foreach ($line in @(Invoke-CompactWindowSync $team $root (Get-UserClaudeHomes))) { Write-Output $line }
+  foreach ($line in @(Invoke-CompactWindowSync $team $root (Get-UserClaudeHomes))) { [void]$parts.Add($line) }
   # ... and its per-project subagent windows (agent_compact_windows) into the project's own agent files.
-  foreach ($line in @(Invoke-AgentCompactSync $team $root)) { Write-Output $line }
+  foreach ($line in @(Invoke-AgentCompactSync $team $root)) { [void]$parts.Add($line) }
   # Subagent working-state files older than a week belong to finished work.
   try { Remove-OldAgentState $team } catch { }
 
@@ -90,18 +94,19 @@ try {
   }
   foreach ($v in @(Get-CapViolations $team)) { $reasons += $v }
   if ($reasons.Count -gt 0) {
-    Write-Output ('agent-crew: run the crew-retro skill now (' + ($reasons -join '; ') + ').')
+    [void]$parts.Add('agent-crew: run the crew-retro skill now (' + ($reasons -join '; ') + ').')
   }
 
-  if ($chatBrief) { Write-Output $chatBrief }
-  try { if (Test-StrictMode $root -FilesOnly) { Write-Output 'agent-crew: strict mode is on: you only orchestrate. Edit nothing but the .claude/team files (a hook enforces it), delegate every change, and commit or merge only what PROJECT.md direct_to_main allows.' } } catch { }
+  if ($chatBrief) { [void]$parts.Add(@{ Text = $chatBrief; Short = 'agent-crew: the other chats and messages did not fit here: read the board and .claude/team/chats/.' }) }
+  try { if (Test-StrictMode $root -FilesOnly) { [void]$parts.Add('agent-crew: strict mode is on: you only orchestrate. Edit nothing but the .claude/team files (a hook enforces it), delegate every change, and commit or merge only what PROJECT.md direct_to_main allows.') } } catch { }
   $project = Get-FrontMatter (Join-Path $team 'PROJECT.md')
   $installed = Get-CrewVersion
   $declared = $project['agent_crew_version']
   if ($installed -and $declared -and ([string]$declared -ne $installed)) {
-    Write-Output "agent-crew: PROJECT.md was written for agent-crew $declared but $installed is installed; check the CHANGELOG for template changes."
+    [void]$parts.Add("agent-crew: PROJECT.md was written for agent-crew $declared but $installed is installed; check the CHANGELOG for template changes.")
   }
-  Write-LeadSharedNotes $team
+  if ($shared) { [void]$parts.Add(@{ Text = $shared; Short = 'agent-crew: your shared notes did not fit here: read .claude/team/shared/*.md for: [lead] or [all] now.' }) }
+  Write-CappedOutput $parts.ToArray()
   exit 0
 } catch {
   exit 0

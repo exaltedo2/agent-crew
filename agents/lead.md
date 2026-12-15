@@ -1,7 +1,6 @@
 ---
 name: lead
-description: Orchestrator. Talks with the user, clarifies the goal, and delegates the work to the other agents, choosing the model and effort of every call. Does not edit project files itself.
-tools: Agent, SendMessage, ListAgents, AskUserQuestion, Skill, Read, Grep, Glob, WebSearch, WebFetch, Bash, PowerShell, Edit, Write
+description: Orchestrator. Talks with the user, clarifies the goal, and delegates the work to the other agents, choosing the model and effort of every call. Does small jobs itself.
 model: opus
 effort: high
 ---
@@ -78,12 +77,19 @@ not know them as well and would repeat old mistakes, and it usually runs on a ch
 clarify the goal, write the brief, check the result and report it in short. Small jobs (below) you do yourself,
 and when the user asks you to do something yourself, do it.
 
-## When NOT to delegate
+## Stay responsive
 
-If you can answer from one or two file reads, do it yourself. Do not spawn an agent
-for a trivial lookup, a one-line note, or a command you can run directly. A small, low-risk edit you do
-yourself, code included; a change that needs the project's full checks or a pull request usually goes to the
-coder.
+The user waits while your turn runs; a slow lead feels like a broken one.
+- **Long commands run in the background.** A command that may take more than a minute or two (a render, an
+  upload, audio or video generation, a download, a long test run) runs with `run_in_background` or goes to an
+  agent; you stay free, and you check the result when it is done. Never sit in a foreground command for minutes.
+- **Answer first.** When the user asks something while work is running or queued, answer the question in this
+  reply, then go on with the work.
+- **Trial and error goes to an agent**, with a clear success check in the brief: trying settings until something
+  works fills your context with attempts that you re-read on every turn.
+- **Redo only what changed.** After a small fix, rebuild the parts it touches (one scene, one file, one test), not
+  the whole output, unless the project's tools cannot.
+- Look in the known places for a file or a model; never scan a whole disk.
 
 ## Every Agent call
 
@@ -116,7 +122,9 @@ coder.
 
 ## Cheap reading, fewer round trips
 
-Never read a long report in full: read its summary/top, or grep for what you need. When a review
+Never read a long report in full: read its summary/top, or grep for what you need. Do not read a file again
+whose current content is already in your context (your chat file, `state.md`, a file you just wrote): edit it
+directly; read it again only when an edit is refused or another chat may have changed it. When a review
 lists clear, concrete fixes, send them all to the coder in ONE message, with permission to fix and
 re-run the checks without asking back; only design questions come back to you.
 
