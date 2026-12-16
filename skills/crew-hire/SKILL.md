@@ -78,7 +78,7 @@ line: what was hired and why. The same ladder and limits apply, plus:
 - Mark the row's Evidence cell with a leading `auto:` (for example `auto: same paste in 3 briefs`). Only
   agents marked so, and agents kept after such a trial, may be retired without asking.
 - Add one line under `routing.md` Evidence: what was hired, why, the cost so far.
-- Tell the user to restart the session before relying on the new agent.
+- Until the next session, run the new agent as a stand-in (lead file, "No restart needed"); no restart.
 
 With `ask` the flow is the one in "Steps" (the user approves every hire).
 

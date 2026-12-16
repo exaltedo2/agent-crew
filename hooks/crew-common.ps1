@@ -1704,6 +1704,90 @@ function Get-LeadFile {
   return ''
 }
 
+function Get-LeadFileStamp {
+  # Last write time (UTC, ISO) of the lead file, '' when there is none.
+  param([string]$File)
+  if (-not $File -or -not (Test-Path -LiteralPath $File -PathType Leaf)) { return '' }
+  return (Get-Item -LiteralPath $File).LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+function Set-ChatLeadLoaded {
+  # SessionStart: records which lead file version this chat loaded (chats/<id>.json lead_loaded, crew_version).
+  param([string]$Team, [string]$ChatId, [string]$Root)
+  if (-not $ChatId) { return }
+  $path = Get-ChatInfoPath $Team $ChatId
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { return }
+  $info['lead_loaded'] = Get-LeadFileStamp (Get-LeadFile $Root)
+  $info['crew_version'] = Get-CrewVersion
+  Save-ChatInfo $path $info
+}
+
+function Get-LeadChangeNotice {
+  # A prompt or an agent return in the main session: when the lead file was changed (an agent-crew update, or an
+  # edit) after this chat loaded it, says once to read it again, and records the new version. Claude Code loads the
+  # lead's instructions when the session starts, so without this a running chat would keep the old rules until a
+  # restart. A chat without lead_loaded (started before 1.2.2) compares with its start time.
+  param([string]$Team, [string]$ChatId, [string]$Root)
+  if (-not $ChatId) { return '' }
+  $path = Get-ChatInfoPath $Team $ChatId
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { return '' }
+  $lf = Get-LeadFile $Root
+  $now = Get-LeadFileStamp $lf
+  if (-not $now) { return '' }
+  $seen = if ($info.Contains('lead_loaded') -and $info['lead_loaded']) { [string]$info['lead_loaded'] } else { [string]$info.started }
+  $a = ConvertFrom-IsoTime $now
+  $b = ConvertFrom-IsoTime $seen
+  if ($null -eq $a -or $null -eq $b -or $a -le $b.AddSeconds(1)) { return '' }
+  $old = if ($info.Contains('crew_version') -and $info['crew_version']) { [string]$info['crew_version'] } else { '' }
+  $new = Get-CrewVersion
+  $info['lead_loaded'] = $now
+  $info['crew_version'] = $new
+  Save-ChatInfo $path $info
+  $ver = if ($old -and $new -and $old -ne $new) { " (agent-crew $old -> $new)" } elseif ($new) { " (agent-crew $new)" } else { '' }
+  return "agent-crew: your instructions changed while this chat was open$ver. Read the whole of $lf now and follow that version from here on; it replaces the one this chat started with. No restart is needed."
+}
+
+function Get-BigTaskOutputs {
+  # Background task output files of Claude Code (<temp>/claude/<hash>/<session>/tasks/*.output) over $MinMB.
+  # A command stuck in a loop (seen: an interactive Python printing the same error) writes one of these until
+  # Claude Code stops it at about 5 GB, and the file stays on the system disk.
+  param([int]$MinMB = 200)
+  $base = Join-Path ([System.IO.Path]::GetTempPath()) 'claude'
+  if ($env:AGENT_CREW_TASK_DIR) { $base = $env:AGENT_CREW_TASK_DIR }
+  if (-not (Test-Path -LiteralPath $base -PathType Container)) { return @() }
+  $out = @()
+  foreach ($h in @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue)) {
+    foreach ($s in @(Get-ChildItem -LiteralPath $h.FullName -Directory -ErrorAction SilentlyContinue)) {
+      $t = Join-Path $s.FullName 'tasks'
+      if (-not (Test-Path -LiteralPath $t -PathType Container)) { continue }
+      foreach ($f in @(Get-ChildItem -LiteralPath $t -Filter '*.output' -File -ErrorAction SilentlyContinue)) {
+        if ($f.Length -ge ([long]$MinMB * 1MB)) { $out += [pscustomobject]@{ Path = $f.FullName; MB = [math]::Round($f.Length / 1MB) } }
+      }
+    }
+  }
+  return $out
+}
+
+function Get-BigTaskOutputNotice {
+  param([int]$MinMB = 200)
+  $big = @(Get-BigTaskOutputs $MinMB)
+  if ($big.Count -eq 0) { return '' }
+  $list = ($big | Select-Object -First 3 | ForEach-Object { "$($_.Path) ($($_.MB) MB)" }) -join '; '
+  return "agent-crew: background command output over $MinMB MB on the system disk: $list. A command is probably stuck in a loop: if it is one of yours, stop it (TaskStop) and fix the command; then delete the file (a finished or stopped task's output is not needed). Tell the user one line."
+}
+
+function Get-StandInName {
+  # The agent a general-purpose call stands in for: the lead runs an agent that this chat has not loaded yet (added
+  # after the chat started) as general-purpose with a description that starts with "[<name>]". '' otherwise.
+  param([string]$Type, [string]$Description)
+  $t = Get-AgentName $Type
+  if ($t -and $t -notin @('general-purpose', 'claude')) { return '' }
+  if ($Description -match '^\s*\[([A-Za-z0-9][\w.-]*)\]') { return $Matches[1].ToLowerInvariant() }
+  return ''
+}
+
 function Get-LeadInstructions {
   # The body of the lead's agent file (front matter removed). '' when none is found.
   param([string]$Root)

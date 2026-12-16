@@ -25,9 +25,10 @@ merge. What you get on top:
 
 The rules in the agents are defaults the lead follows because they are cheaper and work better, not locks. If you
 want locks, switch on **strict mode** (`strict_mode: true` in `PROJECT.md` or your `USER.md`): then the lead only
-orchestrates and a hook keeps it to the team files. Two protections stay on in both modes and can each be switched
-off: the RAM guard (no new heavy work while memory is low) and the session-link guard (no Claude session links in
-commits).
+orchestrates and a hook keeps it to the team files. Three protections stay on in both modes and can each be switched
+off: the RAM guard (no new heavy work while memory is low), the session-link guard (no Claude session links in
+commits) and the shell guard (no Python started with nothing to run, which loops in the background and fills the
+disk).
 
 ## Why
 
@@ -106,6 +107,15 @@ single-session workflow (an observation, not a benchmark).
 
 Requirements: Claude Code, Windows PowerShell 5.1 or PowerShell 7, git.
 
+The easy way: open Claude Code in your project and paste this.
+
+```text
+Install agent-crew from https://github.com/exaltedo2/agent-crew: clone it into a folder outside this project,
+read its README, run its installer, then set up agent-crew in this project.
+```
+
+Or by hand:
+
 ```powershell
 git clone https://github.com/exaltedo2/agent-crew
 cd agent-crew
@@ -129,7 +139,10 @@ Two ways, both done **once per project**; they work the same afterwards.
 
 Either way the setup reads your repo, asks about five questions, proposes a roster, writes its team files and has the
 coder add `PROJECT.md`, the settings file and the `.gitignore` lines through a pull request. Approve the first writes
-under `.claude/` when Claude Code asks, then restart the chat so the new agents load.
+under `.claude/` when Claude Code asks. No restart is needed: the chat that ran the setup carries on as the lead, and
+agents it has not loaded yet run as stand-ins until the next chat (the hooks of a brand-new install may also start
+only with the next chat). An agent-crew update while a chat is open is picked up the same way: a hook tells the lead
+to read its new instructions.
 
 ### Where it installs
 

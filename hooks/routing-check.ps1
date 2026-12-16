@@ -27,6 +27,10 @@ try {
   $ti = $in.tool_input
   $agent = 'general-purpose'
   if ($ti -and $ti.PSObject.Properties['subagent_type'] -and $ti.subagent_type) { $agent = Get-AgentName $ti.subagent_type }
+  # A stand-in ("[<name>] ..." on general-purpose, for an agent this chat has not loaded) is routed as that agent.
+  $d = if ($ti -and $ti.PSObject.Properties['description']) { [string]$ti.description } else { '' }
+  $standIn = Get-StandInName $agent $d
+  if ($standIn) { $agent = $standIn }
   $model = ''
   if ($ti -and $ti.PSObject.Properties['model'] -and $ti.model) { $model = ([string]$ti.model).Trim().ToLowerInvariant() }
 

@@ -66,6 +66,12 @@ foreach ($tool in 'Bash', 'PowerShell') {
     $HookPlan += @{ Event = 'PreToolUse'; Matcher = $tool; Script = 'no-session-links'; If = "$tool($glob)" }
   }
 }
+# shell-guard: only for commands that name Python.
+foreach ($tool in 'Bash', 'PowerShell') {
+  foreach ($glob in '*python*', '*py *', '*py') {
+    $HookPlan += @{ Event = 'PreToolUse'; Matcher = $tool; Script = 'shell-guard'; If = "$tool($glob)" }
+  }
+}
 $HookPlan += @(
   @{ Event = 'PostToolUse';  Matcher = 'Edit|Write|MultiEdit|NotebookEdit'; Script = 'check-caps'; If = $null },
   @{ Event = 'PostToolUse';  Matcher = 'Agent|Task'; Script = 'agent-return'; If = $null },

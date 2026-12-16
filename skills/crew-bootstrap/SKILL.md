@@ -136,8 +136,11 @@ Copy each chosen catalog agent unchanged from `$CREW/catalog/<name>.md` to the p
 After the coder job is done, run `powershell -NoProfile -File "$CREW\scripts\check-team.ps1" -Project .`
 (on a machine without PowerShell skip it and say so). Fix what it reports.
 
-The new agents and skills load only when a session starts: tell the user to restart the
-session (a resumed session also reloads) before relying on the team.
+No restart is needed. If this chat is not already the lead (it was not started with
+`--agent lead`), Read the whole lead file now (`.claude/agents/lead.md`, else
+`<config>/agents/lead.md`) and work as the lead from here on. Agents created in this setup are not
+loaded in this chat yet: run them as stand-ins (lead file, "No restart needed"). The next session
+loads everything by itself.
 
 Tell the user in at most 8 lines: what was created, the roster, the commands you put into
 PROJECT.md, what you guessed (including the compact window, which the user may change), and that the

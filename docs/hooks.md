@@ -18,14 +18,15 @@ The installer registers these hooks once, in the user's `settings.json`; they ru
 | `routing-check` | PreToolUse `Agent\|Task` (the lead only) | Refuses a subagent call without `model`, or with a model no `routing.md` row gives that agent, and names the row to add. |
 | `ram-guard` | PreToolUse `Agent\|Task`, and `Bash` / `PowerShell` with an `if` filter | Blocks new heavy work while free memory is low. See [RAM guard](ram-guard.md). |
 | `no-session-links` | PreToolUse `Bash` / `PowerShell` with `if` filters `*git *`, `*gh *` | Blocks commits and PR/issue text that contain a Claude session link. |
+| `shell-guard` | PreToolUse `Bash` / `PowerShell` with `if` filters `*python*`, `*py *`, `*py` | Blocks a Python started with no script and no input (bare `python`, an empty here-document), which loops in a background shell and fills the disk. |
 | `check-caps` | PostToolUse, same matcher as `guard-paths`, and `Bash` / `PowerShell` with `if` filters on team file names | Warns when `state.md`, `routing.md`, `roster.md` or a chat file is over its cap, and about `state.md` lines over 200 characters; sets the `updated:` line to the real time; reminds to use Edit/Write when a shell command wrote a team file. |
 | `agent-return` | PostToolUse `Agent\|Task` (the lead only) | Each time a subagent starts in the background or returns, reminds the lead to update `state.md`. |
 | `pre-compact` | PreCompact | Snapshots `state.md` (newest 5 kept) and tells the summary what to keep, including what happened since `state.md` was last written; in a subagent, keeps its state file. |
 | `post-compact` | PostCompact | Appends the trigger, who was compacted (lead or subagent) and the summary to `compact_log.md` (newest 20 kept). |
-| `session-start` | SessionStart | Makes the project's main session start as the lead (`"agent": "lead"` in `settings.local.json`) and, until that applies, points a normal session to the lead file (also after a compaction); registers the chat and lists the other chats, messages and orphan tasks; after a compaction prints the board and the chat file as the base; nags for the retro, syncs compact windows, prints the lead's shared notes. |
+| `session-start` | SessionStart | Makes the project's main session start as the lead (`"agent": "lead"` in `settings.local.json`) and, until that applies, points a normal session to the lead file (also after a compaction); records which lead file version the chat loaded; registers the chat and lists the other chats, messages and orphan tasks; after a compaction prints the board and the chat file as the base; nags for the retro, syncs compact windows, prints the lead's shared notes. |
 | `session-end` | SessionEnd | Marks the chat closed so the other chats know at once. |
 | `subagent-start` | SubagentStart | Gives each writing subagent its own state file and every subagent its shared notes. |
-| `state-upkeep` | UserPromptSubmit | On every prompt while a state problem is open, a short reminder until it is fixed; every 5th prompt, the full tidy-up reminder. |
+| `state-upkeep` | UserPromptSubmit | On every prompt while a state problem is open, a short reminder until it is fixed; every 5th prompt, the full tidy-up reminder. Also says once when the lead file changed while the chat was open (read it again, no restart), and while a background command's output file is over 200 MB. |
 
 ## guard-paths (strict mode only)
 
@@ -68,6 +69,24 @@ Denies a `git commit` / `commit-tree` / `notes` / `tag` or `gh pr|issue create|e
 `claude.ai/code/session` URL) that Claude Code's own attribution text can add. It finds the command anywhere in
 the line (`git -C x commit`, `cd x && git commit`, `gh -R o/r pr create`). Allowed when
 `allow_session_links: true` is in the front matter of `USER.md`. It does not see stdin (`-F -`).
+
+## shell-guard
+
+Denies a command that starts Python with nothing to run: a bare `python` / `python3` / `py` / `python -` that no pipe
+or file feeds, or `python - <<'E'` whose here-document closes on the next line. Such a Python opens its interactive
+prompt; in a background shell it cannot read the console size and prints the same error in a loop, and Claude Code
+stops the task only when its output file reaches about 5 GB, which stays in the temp folder on the system disk (seen
+twice in one project, 10 GB in all). `python -` fed by a pipe or `<`, `-c`, `-m`, a script and a non-empty
+here-document are allowed. Opt out with `shell_guard: off` in the front matter of `USER.md`. `state-upkeep` also
+names any background output file over 200 MB, so a loop that started some other way is found and cleaned up.
+
+## No restart after setup, hire or update
+
+Claude Code reads the agent list and the main agent's file when a session starts. `session-start` records in
+`chats/<id>.json` which lead file the chat loaded (`lead_loaded`, `crew_version`); `state-upkeep` and `agent-return`
+compare it with the file on disk and, when it changed (an update or an edit), tell the lead once to read it again.
+An agent added after the chat started is run as a stand-in (`general-purpose`, description `[<name>] ...`);
+`routing-check`, `agent-return` and the ledger count a stand-in as that agent.
 
 ## agent-return, pre-compact, post-compact, session-start, session-end
 

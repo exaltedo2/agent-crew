@@ -294,6 +294,10 @@ foreach ($main in (Get-ChildItem -LiteralPath $folder -Filter '*.jsonl' -File | 
     foreach ($sub in (Get-ChildItem -LiteralPath $subDir -Filter 'agent-*.jsonl' -File | Sort-Object Name)) {
       $meta = Read-Meta $sub.FullName
       $type = if ($meta -and $meta.agentType) { [string]$meta.agentType } else { 'unknown' }
+      # A stand-in: the lead ran an agent this chat had not loaded as general-purpose, description "[<name>] ...".
+      if ($type -in @('general-purpose', 'claude') -and $meta -and $meta.description -and ([string]$meta.description) -match '^\s*\[([A-Za-z0-9][\w.-]*)\]') {
+        $type = $Matches[1].ToLowerInvariant()
+      }
       $mm = if ($meta -and $meta.model) { [string]$meta.model } else { $null }
       $me = if ($meta -and $meta.effort) { [string]$meta.effort } else { $null }
       $bad += Read-Transcript -Path $sub.FullName -AgentType $type -MetaModel $mm -MetaEffort $me `

@@ -4,6 +4,27 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## 1.2.2 - 2026-12-16
+
+No more restarts, and a guard against a disk-filling loop (both from the same video production project).
+
+- **No restart after an update.** Claude Code loads the lead's file when a session starts, so after an update a
+  running chat kept the old rules until the user closed and reopened it. `session-start` now records which lead file
+  the chat loaded (`lead_loaded`, `crew_version` in `chats/<id>.json`); `state-upkeep` and `agent-return` tell the
+  lead once, when the file changed, to read it again. Chats started before 1.2.2 compare with their start time.
+- **No restart after setup or a hire.** A running session keeps the agent list it started with (tested: an agent file
+  added mid-session was "not found", despite file watching). The lead now runs such an agent as a stand-in:
+  `general-purpose` with a description starting `[<name>]` and a prompt that first reads the agent file.
+  `routing-check`, `agent-return` and the ledger count a stand-in as that agent. `crew-bootstrap` ends by having the
+  chat read the lead file and carry on as the lead instead of asking for a restart; the restart lines in `lead.md`,
+  `crew-hire`, `RULES.md`, `autonomy.md` and the README are gone.
+- **New hook `shell-guard`** (PreToolUse Bash/PowerShell, only for commands that name Python): blocks a Python
+  started with nothing to run (a bare `python` / `python -`, or an empty here-document). In the project such a line
+  in a background command opened Python's interactive prompt, which printed the same error in a loop until Claude
+  Code stopped the task at 5 GB of output; it happened twice and left 10 GB in the temp folder on the system disk.
+  Opt out with `shell_guard: off` in `USER.md`. `state-upkeep` also names any background output file over 200 MB.
+- README: a paste-this-to-Claude install line.
+
 ## 1.2.1 - 2026-12-15
 
 From two more days of real use (the same video production project; transcripts measured, not guessed):
