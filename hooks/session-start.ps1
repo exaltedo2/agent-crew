@@ -56,6 +56,10 @@ try {
       [void]$parts.Add("agent-crew: this chat is the lead of the project's agent team (a normal session works exactly like ``claude --agent lead``). Your instructions are in $lf (too long for a hook message): Read that whole file now, before anything else, and follow it.$again")
     }
   }
+  # Which lead file version this chat now has (Claude Code loads the agent file at the start; a pointed chat reads it
+  # now, also after a compaction): a later update or edit is announced once by state-upkeep and agent-return.
+  $isLeadAgent = (Get-AgentName $(if ($in) { $in.agent_type } else { $null })) -eq 'lead'
+  if (-not $isSubagent -and ($source -ne 'compact' -or -not $isLeadAgent)) { try { Set-ChatLeadLoaded $team $chat $root } catch { } }
 
   if ($source -eq 'compact') {
     $state = Join-Path $team 'state.md'

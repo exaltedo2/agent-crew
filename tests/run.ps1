@@ -10,7 +10,10 @@ $Root = Split-Path -Parent $PSScriptRoot
 $Fixtures = Join-Path $PSScriptRoot 'fixtures'
 $Work = Join-Path $PSScriptRoot ('.tmp\' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $Work -Force | Out-Null
-$PS = (Get-Command powershell.exe -ErrorAction SilentlyContinue)
+# Background task outputs are looked for here instead of the real temp folder (state-upkeep's big-output check).
+$env:AGENT_CREW_TASK_DIR = Join-Path $Work 'tasks'
+New-Item -ItemType Directory -Path $env:AGENT_CREW_TASK_DIR -Force | Out-Null
+$PS =(Get-Command powershell.exe -ErrorAction SilentlyContinue)
 if (-not $PS) { $PS = Get-Command pwsh -ErrorAction Stop }
 $PsExe = $PS.Source
 
@@ -1008,6 +1011,43 @@ try {
   Check 'normal session: after a compaction it is told to read the lead file again' (($r.Out -match 'read the file again') -and ($r.Out -notmatch 'LEAD-BODY-MARKER')) $r.Out
   $r = Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"SessionStart","source":"startup","session_id":"aaaa1111-0000-0000","agent_type":"lead"}')
   Check 'normal session: an --agent lead session is not pointed to the file' ($r.Out -notmatch 'Read that whole file') $r.Out
+  # no restart after an update: the chat records which lead file it loaded and is told once when it changed
+  $lcInfo = Join-Path $chT 'chats/aaaa1111.json'
+  $lcj = Get-Content -Raw -LiteralPath $lcInfo | ConvertFrom-Json
+  Check 'lead change: session-start records lead_loaded and crew_version' (($lcj.lead_loaded -match '^\d{4}-') -and ($lcj.crew_version -eq ([System.IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())) (Get-Content -Raw -LiteralPath $lcInfo)
+  function Lc-Hook { return Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}') }
+  $r = Lc-Hook
+  Check 'lead change: no notice while the lead file is unchanged' ($r.Out -notmatch 'instructions changed') $r.Out
+  $lcFile = Join-Path $ch '.claude/agents/lead.md'
+  (Get-Item -LiteralPath $lcFile).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(5)
+  $r = Lc-Hook
+  Check 'lead change: an updated lead file is announced: read it again, no restart' (($r.Out -match 'instructions changed while this chat was open') -and ($r.Out -match 'lead\.md') -and ($r.Out -match 'No restart')) $r.Out
+  $r = Lc-Hook
+  Check 'lead change: the notice comes once' ($r.Out -notmatch 'instructions changed') $r.Out
+  (Get-Item -LiteralPath $lcFile).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(10)
+  $r = Ret-Hook ('{"cwd":"' + $chj + '","hook_event_name":"PostToolUse","tool_name":"Agent","session_id":"aaaa1111-0000-0000","tool_input":{"subagent_type":"general-purpose","description":"[coder] add button"},"tool_response":"done"}')
+  Check 'lead change: agent-return announces it too' ($r.Out -match 'instructions changed') $r.Out
+  Check 'stand-in: agent-return names a [coder] general-purpose call as coder' ($r.Out -match 'coder \(.{1,8}\[coder\] add button.{1,8}\) returned') $r.Out
+  $lcj = Get-Content -Raw -LiteralPath $lcInfo | ConvertFrom-Json
+  $h = [ordered]@{}; foreach ($pp in $lcj.PSObject.Properties) { if ($pp.Name -notin 'lead_loaded', 'crew_version') { $h[$pp.Name] = $pp.Value } }
+  $h['started'] = (Get-Date).ToUniversalTime().AddMinutes(-60).ToString('yyyy-MM-ddTHH:mm:ssZ')
+  [System.IO.File]::WriteAllText($lcInfo, ($h | ConvertTo-Json))
+  $r = Lc-Hook
+  Check 'lead change: a chat from before 1.2.2 (no lead_loaded) compares with its start time' ($r.Out -match 'instructions changed') $r.Out
+  # stand-in routing: "[<name>] ..." on general-purpose is checked against that agent's rows
+  $r = Route '{"subagent_type":"general-purpose","model":"sonnet","description":"[coder] add button","prompt":"x"}'
+  Check 'stand-in: routing-check accepts the stand-in agent''s row' ($r.Exit -eq 0) $r.Err
+  $r = Route '{"subagent_type":"general-purpose","model":"opus","description":"[coder] add button","prompt":"x"}'
+  Check 'stand-in: routing-check refuses a model the stand-in agent has no row for' (($r.Exit -eq 2) -and ($r.Err -match "no row for 'coder'")) $r.Err
+  # a runaway background command: its output file over 200 MB is named
+  $tdBig = Join-Path $env:AGENT_CREW_TASK_DIR 'h1/s1/tasks'
+  New-Item -ItemType Directory -Force -Path $tdBig | Out-Null
+  $fsBig = [System.IO.File]::Create((Join-Path $tdBig 'loop.output')); $fsBig.SetLength(201MB); $fsBig.Close()
+  $r = Lc-Hook
+  Check 'big output: state-upkeep names a background output file over 200 MB' (($r.Out -match 'loop\.output \(201 MB\)') -and ($r.Out -match 'TaskStop')) $r.Out
+  Remove-Item -LiteralPath (Join-Path $tdBig 'loop.output')
+  $r = Lc-Hook
+  Check 'big output: quiet once the file is gone' ($r.Out -notmatch 'over 200 MB') $r.Out
   if ($chSetBefore -ne $null) { [System.IO.File]::WriteAllText($chSet, $chSetBefore) } else { Remove-Item -LiteralPath $chSet -ErrorAction SilentlyContinue }
   # the whole session-start message stays under Claude Code's hook output limit, even with a big board and notes
   $spBig = Join-Path $chT 'state.md'; $spBigBefore = [System.IO.File]::ReadAllText($spBig)
@@ -1257,6 +1297,21 @@ try {
   } finally {
     $env:HOME = $cwSaved.H; $env:USERPROFILE = $cwSaved.U; $env:CLAUDE_CONFIG_DIR = $cwSaved.C
   }
+
+  # shell-guard: a Python with nothing to run is denied (it loops in a background shell and fills the disk)
+  $sgHook = Join-Path $hooks 'shell-guard.ps1'
+  $sgUser = Join-Path $Work 'sg-user'
+  New-Item -ItemType Directory -Force -Path (Join-Path $sgUser 'team') | Out-Null
+  $sgSaved = $env:AGENT_CREW_USER_DIR; $env:AGENT_CREW_USER_DIR = $sgUser
+  function Sg([string]$cmd) { return Invoke-Script $sgHook @() (@{ tool_name = 'Bash'; cwd = 'C:/x'; tool_input = @{ command = $cmd } } | ConvertTo-Json -Compress) }
+  $r = Sg "cd /z/p; python - <<'E'`nE`ngrep -n x f"
+  Check 'shell-guard: an empty here-document into python is denied with the reason' (($r.Exit -eq 2) -and ($r.Err -match 'here-document is empty') -and ($r.Err -match 'shell_guard: off')) $r.Err
+  Check 'shell-guard: a bare python, python -, python3 -u and py are denied' (((Sg 'python').Exit -eq 2) -and ((Sg 'cd x && python -').Exit -eq 2) -and ((Sg 'python3 -u').Exit -eq 2) -and ((Sg 'py').Exit -eq 2) -and ((Sg "ls`npython`nls").Exit -eq 2))
+  Check 'shell-guard: python with a script, -c, -m, a pipe, a file or a here-document body is allowed' (((Sg "python - <<'E'`nprint(1)`nE").Exit -eq 0) -and ((Sg 'cat a.py | python -').Exit -eq 0) -and ((Sg 'python - < a.py').Exit -eq 0) -and ((Sg 'python x.py').Exit -eq 0) -and ((Sg 'python -c "print(1)"').Exit -eq 0) -and ((Sg 'python -m pip list').Exit -eq 0) -and ((Sg 'python --version').Exit -eq 0) -and ((Sg 'echo python is fine').Exit -eq 0) -and ((Sg 'pytest -q').Exit -eq 0))
+  Check 'shell-guard: invalid or empty stdin fails open' (((Invoke-Script $sgHook @() 'not json').Exit -eq 0) -and ((Invoke-Script $sgHook @() '').Exit -eq 0))
+  [System.IO.File]::WriteAllText((Join-Path $sgUser 'team/USER.md'), "---`nshell_guard: off`n---`n")
+  Check 'shell-guard: shell_guard: off in USER.md allows it' ((Sg 'python').Exit -eq 0)
+  $env:AGENT_CREW_USER_DIR = $sgSaved
 
   # no-session-links: hermetic (user folder faked, message files in the work folder)
   $nslHook = Join-Path $hooks 'no-session-links.ps1'
@@ -1567,6 +1622,8 @@ try {
   }
   $nslHooks = @(@($s.hooks.PreToolUse) | Where-Object { $_.hooks[0].command -match 'no-session-links\.ps1' })
   Check 'settings: no-session-links has 4 if-filtered Bash and PowerShell entries, none unconditional' (($nslHooks.Count -eq 4) -and (@($nslHooks | Where-Object { -not $_.hooks[0].PSObject.Properties['if'] }).Count -eq 0) -and (@($nslHooks | Where-Object { $_.hooks[0].if -eq 'Bash(*git *)' }).Count -eq 1) -and (@($nslHooks | Where-Object { $_.hooks[0].if -eq 'PowerShell(*gh *)' }).Count -eq 1))
+  $sgHooks = @(@($s.hooks.PreToolUse) | Where-Object { $_.hooks[0].command -match 'shell-guard\.ps1' })
+  Check 'settings: shell-guard has 6 if-filtered Bash and PowerShell entries, none unconditional' (($sgHooks.Count -eq 6) -and (@($sgHooks | Where-Object { -not $_.hooks[0].PSObject.Properties['if'] }).Count -eq 0) -and (@($sgHooks | Where-Object { $_.hooks[0].if -eq 'Bash(*python*)' }).Count -eq 1) -and (@($sgHooks | Where-Object { $_.hooks[0].if -eq 'PowerShell(*py)' }).Count -eq 1)) "found $($sgHooks.Count)"
   Check 'settings: no unconditional ram-guard entry for every shell command' (@($ramHooks | Where-Object { $_.matcher -match 'Bash' -and -not $_.hooks[0].PSObject.Properties['if'] }).Count -eq 0)
   $before = Get-Content -Raw "$home1\settings.json"
   $r = Invoke-Script $install @('-ClaudeHome', $home1)

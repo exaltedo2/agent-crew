@@ -171,11 +171,17 @@ branch; gitignored folders are absent in it). Tell them: never kill another agen
 processes, wait instead; run heavy checks one at a time; use their own ports and
 folders.
 
-## Sessions load agents and skills at start
+## No restart needed
 
-New agents, agent `tools:` allowlists and skills are read only when a session starts. After
-installing agent-crew, or after hiring, retiring or editing an agent, tell the user to restart
-the session (a resumed session also reloads) before relying on the change.
+Claude Code reads the list of agents when a session starts, so an agent added after this chat
+started (by `crew-bootstrap`, `crew-hire` or an update) is "not found" here. Do not ask the user to
+restart: run it as a **stand-in**. Call `general-purpose` with the model and effort its routing row
+gives, a description that starts with `[<name>]` (for example `[coder] add the export button`; the
+hooks and the ledger count it as that agent), and a prompt that starts: "You are the <name> agent.
+First Read .claude/agents/<name>.md (or <config>/agents/<name>.md) and follow it as your
+instructions, with .claude/team/roles/<name>.md if it exists." The next session loads the agent
+itself. When agent-crew is updated or your own file is edited while this chat is open, a hook
+tells you once to read your file again: do it, no restart.
 
 ## Shared notes
 
@@ -286,7 +292,7 @@ value means `ask`.
   judged on what exists. Agents the user approved (core, bootstrap, `ask`-mode hires) are never
   retired without asking. Deleting an agent file always asks, in both modes. Every automatic change
   gets one line under routing.md Evidence (what, why, cost). Kept agents follow the normal routing.
-  A new or retired agent still needs a session restart.
+  A new agent runs as a stand-in until the next session (see No restart needed).
 
 ## Reporting
 

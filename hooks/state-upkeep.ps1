@@ -33,6 +33,14 @@ try {
   $full = ($count -ge 1 -and ($count % $every) -eq 0) -or $act.Due
   $nag = ''
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { }
+  # An agent-crew update (or an edit of the lead file) while this chat was open; a runaway background command.
+  $extra = @()
+  try { $n = Get-LeadChangeNotice $team $chat $root; if ($n) { $extra += $n } } catch { }
+  try { $n = Get-BigTaskOutputNotice; if ($n) { $extra += $n } } catch { }
+  if ($extra.Count -gt 0) {
+    if ($nag) { $extra += $nag }
+    $nag = $extra -join "`n"
+  }
   if ($full) {
     $text = if ($count -ge 1 -and ($count % $every) -eq 0) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
     try { $text = $text + (Get-UpkeepExtras $team) } catch { }

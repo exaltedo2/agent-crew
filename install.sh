@@ -97,6 +97,9 @@ TEAM_FILE_GLOBS = ("*state.md*", "*chats/*", "*chats\\*", "*routing.md*", "*rost
 for tool in ("Bash", "PowerShell"):
     for g in ("*git *", "*gh *"):
         plan.append(("PreToolUse", tool, "no-session-links", "%s(%s)" % (tool, g)))
+for tool in ("Bash", "PowerShell"):
+    for g in ("*python*", "*py *", "*py"):
+        plan.append(("PreToolUse", tool, "shell-guard", "%s(%s)" % (tool, g)))
 plan += [("PostToolUse", "Edit|Write|MultiEdit|NotebookEdit", "check-caps", None),
          ("PostToolUse", "Agent|Task", "agent-return", None),
          ("PreCompact", None, "pre-compact", None), ("PostCompact", None, "post-compact", None),

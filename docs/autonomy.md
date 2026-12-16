@@ -31,8 +31,8 @@ changes). A missing, empty or unknown value means `ask`.
   roster's Retired list (reason, where its knowledge went) and is no longer routed to; **its file stays**
   and deleting it still asks you. Core agents, the roles `crew-bootstrap` created (they start as `kept`) and
   any agent you approved are never retired without asking.
-- Each automatic change gets one line under `routing.md` Evidence (what, why, cost). Restart the session
-  to load a new or retired agent.
+- Each automatic change gets one line under `routing.md` Evidence (what, why, cost). Until the next session
+  a new agent runs as a stand-in (no restart needed).
 
 `check-team` accepts the key, warns when `PROJECT.md` sets `auto` (ignored) or any value other than `ask` /
 `auto`, prints an INFO when `auto` is in effect, and warns when more than one agent is `trial`, when a trial

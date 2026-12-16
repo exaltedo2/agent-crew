@@ -27,6 +27,8 @@ try {
     if ($in.tool_input.subagent_type) { $type = [string]$in.tool_input.subagent_type }
     if ($in.tool_input.description) { $desc = [string]$in.tool_input.description }
   }
+  $standIn = Get-StandInName $type $desc
+  if ($standIn) { $type = $standIn }
   $type = $type -replace '[^\w.:-]', ''
   $desc = ($desc -replace '[\r\n]+', ' ').Trim()
   if ($desc.Length -gt 80) { $desc = $desc.Substring(0, 80) }
@@ -46,6 +48,7 @@ try {
   }
   if ($fresh) { $msg += " $fresh" } else { $msg += ' state.md is missing: create it from templates/state.md of agent-crew.' }
   try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat); if ($nag) { $msg += ' ' + $nag } } catch { }
+  try { $n = Get-LeadChangeNotice $team $chat $root; if ($n) { $msg += "`n" + $n } } catch { }
   try { $act = Update-ChatActivity $team $sid; if ($act.Due) { $msg += "`n" + (Get-ActiveUpkeepText $root $team $chat $act.Minutes) } } catch { }
   $payload = @{ hookSpecificOutput = [ordered]@{ hookEventName = 'PostToolUse'; additionalContext = $msg } }
   [Console]::Out.Write((ConvertTo-AsciiJson $payload 4))
