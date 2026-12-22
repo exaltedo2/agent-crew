@@ -6,7 +6,7 @@
 .DESCRIPTION
   - agents\*.md     -> <ClaudeHome>\agents\
   - skills\*        -> <ClaudeHome>\skills\
-  - hooks, scripts, data, templates, catalog, docs\RULES.md, VERSION
+  - hooks, scripts, data, templates, catalog, docs\RULES.md, VERSION, CHANGELOG.md
                     -> <ClaudeHome>\agent-crew\   (the hooks run from here)
   - templates\USER.md -> <ClaudeHome>\team\USER.md  (only if it does not exist yet)
   - hook entries    -> merged into <ClaudeHome>\settings.json (backup first, idempotent). The ram-guard entries
@@ -112,15 +112,20 @@ function Get-HookCommand([string]$Script) {
 $script:OurCommands = @($HookPlan | ForEach-Object { Get-HookCommand $_.Script })
 
 function Test-IsOurHook([string]$Command) {
-  return ($script:OurCommands -contains $Command)
+  if ($script:OurCommands -contains $Command) { return $true }
+  # The same script registered by install.sh (pwsh instead of powershell, forward slashes).
+  if ($Command -notmatch '^(?:powershell|pwsh)(?:\.exe)? -NoProfile -ExecutionPolicy Bypass -File "(.+)[\\/]([\w-]+)\.ps1"$') { return $false }
+  $dir = $Matches[1].Replace('\', '/'); $name = $Matches[2]
+  return ($dir -ieq (Join-Path $CrewDir 'hooks').Replace('\', '/')) -and (@($HookPlan | ForEach-Object { $_.Script }) -contains $name)
 }
 
 function Read-Record {
-  $rec = [ordered]@{ version = $null; files = [ordered]@{}; hookCommands = @() }
+  $rec = [ordered]@{ version = $null; files = [ordered]@{}; hookCommands = @(); newFiles = @() }
   if (Test-Path -LiteralPath $RecordPath -PathType Leaf) {
     $j = [System.IO.File]::ReadAllText($RecordPath) | ConvertFrom-Json
     $rec.version = $j.version
     if ($j.files) { foreach ($p in $j.files.PSObject.Properties) { $rec.files[$p.Name] = [string]$p.Value } }
+    if ($j.newFiles) { $rec.newFiles = @($j.newFiles | ForEach-Object { [string]$_ }) }
     if ($j.hookCommands) { $rec.hookCommands = @($j.hookCommands | ForEach-Object { [string]$_ }) }
     $script:OurCommands = @($script:OurCommands) + @($rec.hookCommands) | Select-Object -Unique
   }
@@ -134,6 +139,7 @@ function Save-Record($Rec) {
     installedAt = (Get-Date).ToString('o')
     claudeHome  = $ClaudeHome
     hookCommands = @($script:OurCommands | Select-Object -First $HookPlan.Count)
+    newFiles    = @($Rec.newFiles | Where-Object { Test-Path -LiteralPath (Join-Path $ClaudeHome "$_.new") -PathType Leaf } | Select-Object -Unique)
     files       = $Rec.files
   }
   [System.IO.File]::WriteAllText($RecordPath, ($obj | ConvertTo-Json -Depth 5), $Utf8)
@@ -163,6 +169,7 @@ function Get-Plan {
   }
   $plan.Add(@{ Src = (Join-Path $Source 'docs\RULES.md'); Dest = (Join-Path $CrewDir 'docs\RULES.md'); IfMissing = $false })
   $plan.Add(@{ Src = (Join-Path $Source 'VERSION'); Dest = (Join-Path $CrewDir 'VERSION'); IfMissing = $false })
+  $plan.Add(@{ Src = (Join-Path $Source 'CHANGELOG.md'); Dest = (Join-Path $CrewDir 'CHANGELOG.md'); IfMissing = $false })
   $plan.Add(@{ Src = (Join-Path $Source 'templates\USER.md'); Dest = (Join-Path $ClaudeHome 'team\USER.md'); IfMissing = $true })
   return $plan
 }
@@ -186,8 +193,8 @@ function Save-Settings($Settings) {
   if (Test-Path -LiteralPath $SettingsPath -PathType Leaf) {
     $backup = "$SettingsPath.bak-" + (Get-Date).ToString('yyyyMMdd-HHmmss-fff')
     Copy-Item -LiteralPath $SettingsPath -Destination $backup
-    # Keep only the newest 3 backups.
-    $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $SettingsPath) -Filter 'settings.json.bak-*' -File | Sort-Object Name -Descending | Select-Object -Skip 3)
+    # Keep only the newest 3 backups the installer made; a backup with any other name is the user's.
+    $old = @(Get-ChildItem -LiteralPath (Split-Path -Parent $SettingsPath) -Filter 'settings.json.bak-*' -File | Where-Object { $_.Name -match '^settings\.json\.bak-\d{8}-\d{6}-\d{3}$' } | Sort-Object Name -Descending | Select-Object -Skip 3)
     foreach ($f in $old) { Remove-Item -LiteralPath $f.FullName -Force }
   } else {
     New-Dir (Split-Path -Parent $SettingsPath)
@@ -208,6 +215,8 @@ function Remove-OurHooks($Settings) {
   foreach ($prop in @($Settings.hooks.PSObject.Properties)) {
     $kept = @()
     foreach ($group in @($prop.Value)) {
+      # A group without hooks is not ours: keep it as it is.
+      if ($null -eq $group -or -not $group.PSObject.Properties['hooks'] -or @($group.hooks).Count -eq 0) { $kept += $group; continue }
       $inner = @($group.hooks)
       $left = @($inner | Where-Object { -not ($_.command -and (Test-IsOurHook ([string]$_.command))) })
       if ($left.Count -ne $inner.Count) { $changed = $true }
@@ -243,21 +252,26 @@ function Test-HooksCurrent($Settings) {
   return $true
 }
 
-function Install-Hooks {
-  $settings = $script:ParsedSettings
-  if (Test-HooksCurrent $settings) { Write-Host '  settings.json: hook entries already current'; return }
-  [void](Remove-OurHooks $settings)
-  if (-not $settings.PSObject.Properties['hooks']) { $settings | Add-Member -NotePropertyName hooks -NotePropertyValue ([pscustomobject]@{}) }
+function Add-OurHooks($Settings) {
+  # Replaces every entry of ours with the current plan (in memory).
+  [void](Remove-OurHooks $Settings)
+  if (-not $Settings.PSObject.Properties['hooks']) { $Settings | Add-Member -NotePropertyName hooks -NotePropertyValue ([pscustomobject]@{}) }
   foreach ($p in $HookPlan) {
     $entry = [ordered]@{}
     if ($p.Matcher) { $entry['matcher'] = $p.Matcher }
     $hookObj = [ordered]@{ type = 'command'; command = (Get-HookCommand $p.Script) }
     if ($p.If) { $hookObj['if'] = $p.If }
     $entry['hooks'] = @([pscustomobject]$hookObj)
-    $groups = @(Get-EventGroups $settings $p.Event) + @([pscustomobject]$entry)
-    if ($settings.hooks.PSObject.Properties[$p.Event]) { $settings.hooks.$($p.Event) = $groups }
-    else { $settings.hooks | Add-Member -NotePropertyName $p.Event -NotePropertyValue $groups }
+    $groups = @(Get-EventGroups $Settings $p.Event) + @([pscustomobject]$entry)
+    if ($Settings.hooks.PSObject.Properties[$p.Event]) { $Settings.hooks.$($p.Event) = $groups }
+    else { $Settings.hooks | Add-Member -NotePropertyName $p.Event -NotePropertyValue $groups }
   }
+}
+
+function Install-Hooks {
+  $settings = $script:ParsedSettings
+  if (Test-HooksCurrent $settings) { Write-Host '  settings.json: hook entries already current'; return }
+  Add-OurHooks $settings
   Save-Settings $settings
 }
 
@@ -276,9 +290,13 @@ if (-not $NoSettings) {
   try {
     $script:ParsedSettings = Read-Settings
     if ($script:ParsedSettings -isnot [System.Management.Automation.PSCustomObject]) { throw "settings.json must contain a JSON object: $SettingsPath" }
+    # Dry run on a second copy: an entry this script cannot handle stops it here, before any file is copied or removed.
+    $probe = Read-Settings
+    if ($probe.PSObject.Properties['hooks'] -and $probe.hooks -isnot [System.Management.Automation.PSCustomObject]) { throw "`"hooks`" in settings.json must be an object: $SettingsPath" }
+    if ($Uninstall) { [void](Remove-OurHooks $probe) } else { [void](Test-HooksCurrent $probe); Add-OurHooks $probe }
   } catch {
     Write-Host ("ERROR: " + $_.Exception.Message)
-    Write-Host 'Nothing was changed. Fix or remove the file (comments are not allowed), or use -NoSettings.'
+    Write-Host 'Nothing was changed. Fix the file (comments are not allowed), or use -NoSettings.'
     exit 1
   }
 }
@@ -288,6 +306,8 @@ if (-not $NoSettings) {
 if ($Uninstall) {
   Write-Host "Uninstalling agent-crew from $ClaudeHome"
   $rec = Read-Record
+  # The hook entries go first, so no registered hook ever points to a deleted script.
+  if (-not $NoSettings) { Uninstall-Hooks }
   $removed = 0; $kept = 0
   foreach ($key in @($rec.files.Keys)) {
     $dest = Join-Path $ClaudeHome ($key.Replace('/', '\'))
@@ -298,6 +318,10 @@ if ($Uninstall) {
     } else {
       Write-Host "  kept (you edited it): $key"; $kept++
     }
+  }
+  foreach ($key in @($rec.newFiles)) {
+    $nf = Join-Path $ClaudeHome "$key.new"
+    if (Test-Path -LiteralPath $nf -PathType Leaf) { Remove-Item -LiteralPath $nf -Force }
   }
   # Remove folders that became empty, deepest first, but never the Claude home or its agents, skills and team folders.
   $protected = @($ClaudeHome, (Join-Path $ClaudeHome 'agents'), (Join-Path $ClaudeHome 'skills'), (Join-Path $ClaudeHome 'team')) | ForEach-Object { $_.TrimEnd([char]92, [char]47).ToLowerInvariant() }
@@ -310,7 +334,7 @@ if ($Uninstall) {
   }
   if (Test-Path -LiteralPath $RecordPath) { Remove-Item -LiteralPath $RecordPath -Force }
   if ((Test-Path -LiteralPath $CrewDir) -and -not (Get-ChildItem -LiteralPath $CrewDir -Force)) { Remove-Item -LiteralPath $CrewDir -Force }
-  if (-not $NoSettings) { Uninstall-Hooks }
+  Write-Host '  Projects keep "agent": "lead" in their .claude/settings.local.json: remove that line in each project that used agent-crew.'
   Write-Host "Done: $removed file(s) removed, $kept kept."
   exit 0
 }
@@ -360,6 +384,7 @@ foreach ($item in $plan) {
     }
   } else {
     [System.IO.File]::WriteAllBytes("$dest.new", $bytes)
+    $rec.newFiles = @($rec.newFiles) + $key
     Write-Host "  differs from your copy, new version written next to it: $key.new"
     $counts.dotnew++
   }
@@ -397,4 +422,4 @@ if ($NoSettings) {
 }
 
 Write-Host ("Done: {0} new, {1} updated, {2} unchanged, {3} update(s) pending, {4} .new file(s) written." -f $counts.new, $counts.updated, $counts.same, $counts.pending, $counts.dotnew)
-Write-Host 'Restart Claude Code (or open /hooks) so it picks up the hooks and agents.'
+Write-Host 'No restart needed: open chats use the new hooks at once, and the lead is told to read its new instructions.'

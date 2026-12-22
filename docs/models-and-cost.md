@@ -72,8 +72,8 @@ format always carries both.
 
 Honest limits: a request that appears in both a main and a subagent transcript is counted once and
 attributed to the subagent; transcript lines that PowerShell 5.1 cannot parse (for example over 2 MB)
-are NOT counted, and the output starts with a warning with their number; long-context and fast-mode
-price tiers are not modelled.
+are NOT counted, and the output starts with a warning with their number; fast-mode prices are not
+modelled, and prompt-length prices only for entries with a `long_prompt` (see below).
 
 **Prices are list prices, checked 2026-12-22.** `data/prices.json` holds the Claude API list price
 of each family's newest version, with older versions at another price as overrides (see

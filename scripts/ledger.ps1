@@ -202,7 +202,12 @@ function Read-Transcript {
       if ($o.type -ne 'assistant' -or -not $o.message -or -not $o.message.usage) { continue }
       $model = [string]$o.message.model
       if ($model -eq '<synthetic>') { continue }
-      if ($SinceIso -and ([string]$o.timestamp) -lt $SinceIso) { continue }
+      if ($SinceIso) {
+        # PowerShell 7 parses the timestamp into a date; compare the same ISO text in both versions.
+        $ts = $o.timestamp
+        if ($ts -is [datetime]) { $ts = $ts.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ', [System.Globalization.CultureInfo]::InvariantCulture) }
+        if ([string]::CompareOrdinal([string]$ts, $SinceIso) -lt 0) { continue }
+      }
       $u = $o.message.usage
       $key = [string]$o.requestId
       if (-not $key) { $key = [string]$o.message.id }

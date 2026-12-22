@@ -1,5 +1,5 @@
 ---
-agent_crew_version: 1.2.2
+agent_crew_version: 1.2.3
 lead_writable:
   - docs/ROADMAP.md
   - ".claude/settings.local.json"

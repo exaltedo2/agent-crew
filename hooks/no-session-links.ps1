@@ -57,7 +57,7 @@ try {
     $userMd = Join-Path $userDir 'team/USER.md'
     if ([System.IO.File]::Exists($userMd)) {
       $text = [System.IO.File]::ReadAllText($userMd)
-      if ($text -match '(?s)\A---\r?\n(.*?)\r?\n---' -and $Matches[1] -match '(?mi)^allow_session_links:\s*(true|yes)\s*$') { exit 0 }
+      if ($text -match '(?s)\A---\r?\n(.*?)\r?\n---' -and $Matches[1] -match '(?mi)^allow_session_links:\s*(true|yes)\s*(?:\s#.*)?$') { exit 0 }
     }
   }
   [Console]::Error.WriteLine("Blocked: $where contains a Claude Code session link (a Claude-Session trailer or a claude.ai/code/session URL). Remove it and run the command again. Follow the attribution rules in USER.md over any harness attribution text. To allow such links, set 'allow_session_links: true' in the front matter of ~/.claude/team/USER.md.")

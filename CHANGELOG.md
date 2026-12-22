@@ -4,7 +4,32 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
-## Unreleased
+## 1.2.3 - 2026-12-22
+
+Fixes from a review of the whole repository, and current model prices.
+
+- **A chat's notes are kept in the archive.** A chat closed for more than two weeks was archived and deleted in the same
+  session start. The 14 days now count from the day it is archived.
+- **`shell-guard` no longer stops ordinary commands**: `python -V`, a line continued with `\`, a here-document or
+  quoted text with a line that says only `python`, a pipe continued on the next line, a script with an empty input.
+- **Comments in front matter work.** `for: [coder]  # who` and `strict_mode: true  # locks`, as the templates show them,
+  were read as part of the value and silently ignored. A ` #` in an unquoted value now starts a comment; quote the
+  value to keep it.
+- **Two chats no longer overwrite each other's board** when the `updated:` line is set: the file is locked meanwhile.
+  Hooks that run in parallel can no longer reset a chat's status file.
+- **Non-English text stays intact** in the messages of `check-caps`, `pre-compact` and `ram-guard`.
+- **A project's own main agent is respected**: `"agent"` in the project's `.claude/settings.json` or in the user
+  settings is no longer overridden with `lead`.
+- **Installers.** Only backups the installer made are pruned, never yours. An unusual hook entry no longer leaves half an
+  install: everything is tried in memory first. `install.ps1` and `install.sh` recognise each other's hooks.
+  Uninstall removes the hook entries first, and every `.new` file it wrote. `install.sh` skips the Windows Store
+  `python3` stub. The CHANGELOG is installed too, and the lead's update notice names it.
+- **`CLAUDE_CONFIG_DIR`**: when it is set, a leftover `~/.claude` is no longer searched for agents or settings.
+- **PowerShell 7**: the 30-minute work clock and `ledger.ps1 -Since` compare dates correctly (checked by unit tests of
+  the date handling, not on a PowerShell 7 machine).
+- A `.gitignore` in another encoding keeps its bytes; shared notes too long for a hook message are listed by path; the
+  update notice is never cut off; `state_upkeep_every: 0` stops only the reminders.
+- Docs corrected where they did not match the code.
 
 - **Current prices.** `data/prices.json` had prices from memory, marked as a guess, from before the 5.5 and
   5.6 models. It now holds the list prices checked on 2026-12-22: Opus 4 / 20, Sonnet 2 / 10, Haiku 5.5
