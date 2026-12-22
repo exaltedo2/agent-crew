@@ -13,7 +13,7 @@ description: one line, what the note is about
 
 - The SubagentStart hook gives each subagent the notes whose `for:` names it or `all`; the SessionStart
   hook gives the lead the notes for `lead` or `all`. This file (README.md) is never passed on.
-- Caps: the `for: [all]` notes 60 lines in total; the notes one agent receives 150 lines. Over the cap the
+- Caps: the `for: [all]` notes 60 lines in total; the notes one agent receives 150 lines or about 9000 characters. Over a cap the
   hook passes the notes that fit and lists the rest by path. `check-team` warns about caps, missing
   front matter and names that match no agent.
 - A rule that already has a home in the project's docs stays there: the note points to the doc.

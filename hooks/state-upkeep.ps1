@@ -4,7 +4,7 @@
   refreshes this chat's last_seen (chats/<chat-id>.json). On EVERY prompt, while something is wrong (board or chat file
   over its cap, a message for this chat on the board, a subagent state file that disagrees with the state files) it
   adds a short reminder until it is fixed. Every N-th prompt (default 5; .claude/team/session.json
-  `state_upkeep_every`, 0 = off) it adds the full reminder to Claude's context:
+  `state_upkeep_every`, 0 = off, also for the short reminders) it adds the full reminder to Claude's context:
   tidy .claude/team/state.md by editing it (archive finished lines, refresh stale ones, merge duplicates, add new
   decisions and requests) and check the sub-agents' state: .claude/agent-memory/*/MEMORY.md over 60 lines or 12 KB,
   dated lines older than 14 days, machine-specific absolute paths, and .claude/team/agent-state/*.md files older than
@@ -22,33 +22,32 @@ try {
   if (-not $root) { exit 0 }
   $team = Join-Path $root '.claude/team'
   $every = Get-StateUpkeepEvery $team
-  if ($every -le 0) { exit 0 }
   $sid = ''
   if ($in -and $in.PSObject.Properties['session_id'] -and $in.session_id) { $sid = [string]$in.session_id }
   $chat = ''
   try { $chat = Update-ChatSeen $team $sid } catch { }
   $act = @{ Due = $false; Minutes = 0 }
   try { $act = Update-ChatActivity $team $sid } catch { }
-  $count = Update-StateUpkeepCounter $root $sid
-  $full = ($count -ge 1 -and ($count % $every) -eq 0) -or $act.Due
+  # state_upkeep_every 0 turns off the counted reminder and the short ones; the rest of this hook still runs.
+  $count = 0
+  if ($every -gt 0) { $count = Update-StateUpkeepCounter $root $sid }
+  $counted = ($count -ge 1 -and ($count % $every) -eq 0)
+  $full = $counted -or $act.Due
   $nag = ''
-  try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { }
+  if ($every -gt 0) { try { $nag = Get-UpkeepNag @(Get-UpkeepProblems $root $team $chat -SkipCovered:$full) } catch { } }
   # An agent-crew update (or an edit of the lead file) while this chat was open; a runaway background command.
   $extra = @()
   try { $n = Get-LeadChangeNotice $team $chat $root; if ($n) { $extra += $n } } catch { }
   try { $n = Get-BigTaskOutputNotice; if ($n) { $extra += $n } } catch { }
-  if ($extra.Count -gt 0) {
-    if ($nag) { $extra += $nag }
-    $nag = $extra -join "`n"
-  }
+  $text = ''
   if ($full) {
-    $text = if ($count -ge 1 -and ($count % $every) -eq 0) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
-    try { $text = $text + (Get-UpkeepExtras $team) } catch { }
-    if ($nag) { $text = $text + "`n" + $nag }
-    if ($text.Length -gt 3000) { $text = $text.Substring(0, 2997) + '...' }
-  } elseif ($nag) {
-    $text = $nag
-  } else { exit 0 }
+    $text = if ($counted) { Get-StateUpkeepText $root $team $count $every $chat } else { Get-ActiveUpkeepText $root $team $chat $act.Minutes }
+    if ($counted) { try { $text = $text + (Get-UpkeepExtras $team) } catch { } }
+  }
+  # The one-time notices come first: they are recorded as shown, so the length limit must never cut them.
+  $text = @(@($extra) + @($text, $nag) | Where-Object { $_ }) -join "`n"
+  if (-not $text) { exit 0 }
+  if ($text.Length -gt 3500) { $text = $text.Substring(0, 3497) + '...' }
   $payload = @{ hookSpecificOutput = [ordered]@{ hookEventName = 'UserPromptSubmit'; additionalContext = $text } }
   Write-Output (ConvertTo-AsciiJson $payload 5)
   exit 0

@@ -95,7 +95,8 @@ foreach ($f in ($files | Sort-Object LastWriteTimeUtc -Descending)) {
       $j = $l | ConvertFrom-Json
       $u = $j.message.usage
       $ctx = [long]$u.input_tokens + [long]$u.cache_creation_input_tokens + [long]$u.cache_read_input_tokens
-      $model = [string]$j.message.model; $when = [string]$j.timestamp
+      $model = [string]$j.message.model; $when = $j.timestamp
+      if ($when -is [datetime]) { $when = $when.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
       break
     } catch { continue }
   }

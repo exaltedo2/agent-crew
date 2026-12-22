@@ -35,8 +35,8 @@ names a model that is not in USER.md "Available models" and has no Fallback.
 **Optional models.** `USER.md` lists "Available models" (default `opus, sonnet, haiku`) and
 "Never use". The lead uses only available models; a routing row with an unavailable model uses
 its Fallback column. To enable `fable`: add it to Available models and keep the two optional
-`fable` rows in `routing.md`. `fable` is an official model alias in Claude Code, but its prices
-in `data/prices.json` are a pure guess: set real ones in `prices.local.json`.
+`fable` rows in `routing.md`. `fable` is an official model alias in Claude Code; `data/prices.json` prices it at the
+Claude Fable 5.2 list price (Claude Mythos is priced the same).
 The maintainers use Claude Pro, where `fable` is not available, so it has never run as the lead or as a
 subagent; on a plan that has it you can switch to it as above, or ask the lead to use it for a job: the user's direct
 request wins over "Available models" (a model under "Never use" needs one confirmation).
@@ -72,11 +72,21 @@ format always carries both.
 
 Honest limits: a request that appears in both a main and a subagent transcript is counted once and
 attributed to the subagent; transcript lines that PowerShell 5.1 cannot parse (for example over 2 MB)
-are NOT counted, and the output starts with a warning with their number; long-context and fast-mode
-price tiers are not modelled.
+are NOT counted, and the output starts with a warning with their number; fast-mode prices are not
+modelled, and prompt-length prices only for entries with a `long_prompt` (see below).
 
-**Prices are a guess.** `data/prices.json` holds best-known list prices per model family (see
-[Models](#models)). The file is
-marked `GUESS, verify`; the docs page could not be fetched when it was written. Check
-<https://docs.claude.com/en/docs/about-claude/pricing> and fix the file before trusting a dollar
-figure. Token counts are exact.
+**Prices are list prices, checked 2026-12-22.** `data/prices.json` holds the Claude API list price
+of each family's newest version, with older versions at another price as overrides (see
+[Models](#models)). Prices change: check <https://platform.claude.com/docs/en/about-claude/pricing> before trusting a
+dollar figure. Token counts are exact.
+
+- An override can list exact ids in `ids` (for example `claude-opus-5`, which a prefix would also match
+  `claude-opus-5-6`); an exact id wins over any prefix.
+- Bedrock ids (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) and Vertex ids (`claude-opus-4@20250514`)
+  are normalized before matching.
+- An entry can carry a `long_prompt` (`over_tokens` plus the five prices): a request whose whole prompt,
+  cache reads and writes included, is over `over_tokens` pays those prices. Haiku 5.5 uses it (over 100K).
+- Overrides are checked before families. A `fable` (or other) family in your `prices.local.json` does
+  not reach ids that a shipped override covers (such as `claude-fable-5-1`); price those with an
+  `overrides` entry instead.
+- Fast mode and the `inference_geo` surcharge are not modelled.

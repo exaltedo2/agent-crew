@@ -11,6 +11,7 @@
 #>
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'crew-common.ps1')
+Set-HookOutputUtf8
 $keep = 5
 
 try {

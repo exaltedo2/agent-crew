@@ -63,7 +63,7 @@ description: one line
 The `subagent-start` hook adds the notes whose `for:` names the agent (or `all`) to each subagent's context
 (read-only agents too); the `session-start` hook prints the lead's (`lead` or `all`) at start and after a
 compaction. `README.md` in that folder is the format description and is never passed on. Caps: the notes
-one agent receives are cut at 150 body lines (the rest are listed by path for the agent to read when it
+one agent receives are cut at 150 body lines or about 9000 characters (the rest are listed by path for the agent to read when it
 needs them) and the `for: [all]` notes should stay under 60 lines in total; `check-team` warns about both,
 about notes without `for:` or `description`, and about names that are no active agent, agent file or
 built-in type. The lead writes the notes, names them in briefs instead of pasting them, and `crew-retro`

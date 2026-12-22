@@ -140,8 +140,8 @@ Two ways, both done **once per project**; they work the same afterwards.
 Either way the setup reads your repo, asks about five questions, proposes a roster, writes its team files and has the
 coder add `PROJECT.md`, the settings file and the `.gitignore` lines through a pull request. Approve the first writes
 under `.claude/` when Claude Code asks. No restart is needed: the chat that ran the setup carries on as the lead, and
-agents it has not loaded yet run as stand-ins until the next chat (the hooks of a brand-new install may also start
-only with the next chat). An agent-crew update while a chat is open is picked up the same way: a hook tells the lead
+agents it has not loaded yet run as stand-ins until the next chat. The hooks work at once, also in chats that were
+already open. An agent-crew update while a chat is open is picked up the same way: a hook tells the lead
 to read its new instructions.
 
 ### Where it installs
@@ -153,7 +153,7 @@ Into your Claude config folder: **`$CLAUDE_CONFIG_DIR` when that variable is set
 |---|---|
 | `agents/*.md` | `<config>/agents/` |
 | `skills/*` | `<config>/skills/` |
-| `hooks/`, `scripts/`, `data/`, `templates/`, `catalog/`, `docs/RULES.md`, `VERSION` | `<config>/agent-crew/` |
+| `hooks/`, `scripts/`, `data/`, `templates/`, `catalog/`, `docs/RULES.md`, `VERSION`, `CHANGELOG.md` | `<config>/agent-crew/` |
 | `templates/USER.md` | `<config>/team/USER.md`, only if missing |
 
 and merges the hook entries into `<config>/settings.json` (backup first; re-running never duplicates them; your
@@ -175,7 +175,8 @@ differs; see the [CHANGELOG](CHANGELOG.md) for what changed.
 ### Uninstall
 
 `install.ps1 -Uninstall` removes the installed files (your edited ones stay), the `.new` files and the hook
-entries. Project `.claude/team/` folders are not touched.
+entries. Projects are not touched: their `.claude/team/` folders stay, and so does `"agent": "lead"` in each project's
+`.claude/settings.local.json`. Remove that line yourself, since the lead agent it names is gone.
 
 ## How it works
 
@@ -196,7 +197,8 @@ you ── lead ──┬── scout      (haiku: where is X?)
 - **Hooks** do the upkeep: they remind the lead to update its state files (and repeat it until it is done), give
   the compaction summary the right instructions, track which chats are open, pass shared notes to the agents, and
   sync compact windows. The RAM guard and the session-link guard protect; the path guard runs only in strict mode.
-  They do nothing outside a crew project. Details: [Hooks](docs/hooks.md).
+  Outside a crew project only the three guards run (RAM, session links, Python in the shell); the rest does nothing.
+  Details: [Hooks](docs/hooks.md).
 - **Context windows.** The lead's compaction point is per project, in `.claude/team/session.json`. Recommended
   start **250000-400000** tokens; no upper bound, so `1000000` (the full window) is fine if you prefer it: ask
   the lead. Subagents have smaller windows of their own. Details: [Context windows](docs/context-windows.md).
@@ -234,7 +236,7 @@ What we saw in daily use (observations from several projects, not a benchmark):
 - **Fable was not used.** Fable is not available on Pro, so in our use it ran neither as the lead nor as a
   subagent. The routing table has two optional `fable` rows (hardest designs, bugs opus failed on); if your plan
   has it, add `fable` to "Available models" in `USER.md` to use it for good, or just ask the lead ("use fable
-  for this"): a direct request wins over the list. Untested, and its prices in `data/prices.json` are a guess.
+  for this"): a direct request wins over the list. Untested as the lead or a subagent.
   See [Models](docs/models-and-cost.md).
 - Windows with PowerShell 5.1; macOS / Linux only through the less tested `install.sh`.
 

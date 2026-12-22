@@ -5,7 +5,8 @@ Back to the [README](../README.md).
 The installer registers these hooks once, in the user's `settings.json`; they run from the installed copy
 (`<Claude config folder>/agent-crew/hooks/`). All of them are PowerShell scripts that:
 
-- do nothing in a folder without `.claude/team/` (a normal chat pays only the process start);
+- do nothing in a folder without `.claude/team/` (a normal chat pays only the process start), except the three
+  guards `ram-guard`, `no-session-links` and `shell-guard`, which work, and can block a command, in every folder;
 - **fail open**: a broken hook never blocks work;
 - read the hook JSON from stdin (`cwd`, `session_id`, `tool_input.file_path`, `agent_type`, `source`, `trigger`,
   `compact_summary`).
@@ -135,7 +136,8 @@ work in one project:
   - copies the compact windows from `session.json` into the project settings (see
     [Context windows](context-windows.md));
   - prints the shared notes for the lead;
-  - adds `"agent": "lead"` to the project's `.claude/settings.local.json` (an existing `agent` key is left alone;
+  - adds `"agent": "lead"` to the project's `.claude/settings.local.json` (an existing `agent` key there, in the project's
+    `.claude/settings.json` or in your user settings is left alone;
     opt out with `"lead_as_main_agent": false` in `.claude/team/session.json`), so Claude Code loads the lead file
     as the system prompt from the next session start. Until then a normal session is told to read the lead file.
   - Everything it prints is one message under 9000 characters: Claude Code keeps a hook output in the context only
@@ -146,7 +148,8 @@ work in one project:
 
 Gives each subagent that can write files its own `.claude/team/agent-state/<type>-<id>.md` (Goal, Done, Next,
 Decisions, Files; at most 25 lines), to re-read after a compaction, and gives every subagent the
-[shared notes](team-files.md#shared-notes) meant for it.
+[shared notes](team-files.md#shared-notes) meant for it. The whole message stays under 9000 characters (Claude Code
+hides a longer hook output); notes that do not fit are listed by path.
 
 ## state-upkeep
 
@@ -155,7 +158,8 @@ wrong (the board or the chat file over its caps, a message for this chat, an ope
 agent state that disagrees with the state files) it adds a short reminder, repeated until the problem is gone, and the lead fixes it itself without
 asking the user and tells the user one short line. It also counts the prompts of each session in
 `.claude/team/.state-upkeep.json` (gitignored, newest 20 sessions), and every 5th prompt (`state_upkeep_every` in
-`session.json`; `0` = off, which also stops the short reminders) it adds the full reminder (under 2000 characters):
+`session.json`; `0` = off, which also stops the short reminders but not the work clock, the update notice or the
+large-output warning) it adds the full reminder (under 2000 characters):
 
 - with the Edit tool, edit `state.md` instead of appending (archive finished lines, refresh stale ones, merge
   duplicates, add new decisions) and the chat file (rewrite Working on, delete finished Next items), with the

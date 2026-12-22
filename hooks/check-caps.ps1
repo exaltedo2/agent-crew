@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 function Send-Context([string[]]$Parts) {
   $t = (@($Parts | Where-Object { $_ }) -join "`n")
   if (-not $t) { return }
-  Write-Output (@{ hookSpecificOutput = @{ hookEventName = 'PostToolUse'; additionalContext = $t } } | ConvertTo-Json -Compress -Depth 5)
+  Write-Output (ConvertTo-AsciiJson @{ hookSpecificOutput = @{ hookEventName = 'PostToolUse'; additionalContext = $t } } 5)
 }
 
 function Get-FileCapMessage([string]$Root, [string]$Rel) {

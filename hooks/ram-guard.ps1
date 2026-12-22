@@ -97,7 +97,7 @@ function Write-RamContext([string[]]$Texts) {
   $shown = @(Get-WarningsOnce $Texts)
   if ($shown.Count -eq 0) { return }
   $payload = @{ hookSpecificOutput = @{ hookEventName = 'PreToolUse'; additionalContext = ('agent-crew: ' + ($shown -join ' ')) } }
-  Write-Output ($payload | ConvertTo-Json -Compress -Depth 5)
+  Write-Output (ConvertTo-AsciiJson $payload 5)
 }
 
 try {

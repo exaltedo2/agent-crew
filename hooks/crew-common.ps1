@@ -293,6 +293,20 @@ function Get-RelativeToRoot {
   return $null
 }
 
+function Remove-YamlComment {
+  # The value without a trailing YAML comment: a `#` at the start or after white space, outside quotes.
+  param([string]$Value)
+  $quote = [char]0; $prev = ' '
+  for ($i = 0; $i -lt $Value.Length; $i++) {
+    $ch = $Value[$i]
+    if ($quote -ne [char]0) { if ($ch -eq $quote) { $quote = [char]0 } }
+    elseif (($ch -eq '"' -or $ch -eq "'") -and ([char]::IsWhiteSpace($prev) -or $prev -eq '[' -or $prev -eq ',')) { $quote = $ch }
+    elseif ($ch -eq '#' -and [char]::IsWhiteSpace($prev)) { return $Value.Substring(0, $i).TrimEnd() }
+    $prev = $ch
+  }
+  return $Value
+}
+
 function Get-FrontMatter {
   # Minimal YAML front matter reader: `key: value`, `key: [a, b]`, and block lists (`- item`).
   # Returns an ordered hashtable; list values are string arrays. Empty/missing file -> empty table.
@@ -307,13 +321,13 @@ function Get-FrontMatter {
     if ($line.Trim() -eq '---') { break }
     if ($line -match '^\s*#' -or [string]::IsNullOrWhiteSpace($line)) { continue }
     if ($line -match '^\s+-\s*(.*)$' -and $currentKey) {
-      $item = $Matches[1].Trim().Trim('"').Trim("'")
+      $item = (Remove-YamlComment $Matches[1]).Trim().Trim('"').Trim("'")
       $result[$currentKey] = @($result[$currentKey]) + @($item)
       continue
     }
     if ($line -match '^([A-Za-z0-9_\-]+):\s*(.*)$') {
       $currentKey = $Matches[1]
-      $value = $Matches[2].Trim()
+      $value = (Remove-YamlComment $Matches[2]).Trim()
       if ($value -eq '') {
         $result[$currentKey] = @()
       } elseif ($value -match '^\[(.*)\]$') {
@@ -634,11 +648,11 @@ function Read-JsonFile {
 }
 
 function Get-UserClaudeHomes {
-  # The user's Claude config folders as they exist on disk (not lower-cased, unlike Get-UserClaudeDirs).
-  $l = New-Object System.Collections.Generic.List[string]
-  if ($HOME) { $l.Add((Join-Path $HOME '.claude')) }
-  if ($env:CLAUDE_CONFIG_DIR) { $l.Add($env:CLAUDE_CONFIG_DIR) }
-  return @($l)
+  # The Claude config folder in use, as it exists on disk (not lower-cased, unlike Get-UserClaudeDirs):
+  # $CLAUDE_CONFIG_DIR when set, else ~/.claude. Claude Code reads only that one, so a leftover ~/.claude is ignored.
+  if ($env:CLAUDE_CONFIG_DIR) { return @($env:CLAUDE_CONFIG_DIR) }
+  if ($HOME) { return @(Join-Path $HOME '.claude') }
+  return @()
 }
 
 function Get-CompactSession {
@@ -815,12 +829,20 @@ function Add-SessionJsonToGitignore {
   $line = $Line
   $text = ''
   if (Test-Path -LiteralPath $gi -PathType Leaf) {
-    $text = [System.IO.File]::ReadAllText($gi)
+    $bytes = [System.IO.File]::ReadAllBytes($gi)
+    # UTF-16 (git cannot read it either): leave it alone.
+    if ($bytes.Length -ge 2 -and (($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) -or ($bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF))) { return }
+    # Latin-1 maps every byte to one character: enough to compare ASCII lines in a file of any encoding.
+    $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
     foreach ($l in ($text -split "`r?`n")) { if ($l.Trim() -ceq $line -or $l.Trim() -ceq "/$line") { return } }
   }
   $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
-  if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $text += $nl }
-  [System.IO.File]::WriteAllText($gi, $text + $line + $nl, (New-Object System.Text.UTF8Encoding($false)))
+  $add = $line + $nl
+  if ($text.Length -gt 0 -and -not $text.EndsWith("`n")) { $add = $nl + $add }
+  # Append only: the existing bytes (an ANSI file, for example) stay as they are.
+  $ab = [System.Text.Encoding]::ASCII.GetBytes($add)
+  $fs = New-Object System.IO.FileStream($gi, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write)
+  try { $fs.Write($ab, 0, $ab.Length) } finally { $fs.Dispose() }
 }
 
 function Invoke-CompactWindowSync {
@@ -885,7 +907,7 @@ function Get-FrontMatterNumber {
   if ($lines.Count -lt 2 -or $lines[0].Trim([char]0xFEFF).Trim() -ne '---') { return $null }
   for ($i = 1; $i -lt $lines.Count; $i++) {
     if ($lines[$i].Trim() -eq '---') { break }
-    if ($lines[$i] -match ('^' + [regex]::Escape($Key) + ':\s*(\d+)\s*$')) { return [long]$Matches[1] }
+    if ($lines[$i] -match ('^' + [regex]::Escape($Key) + ':\s*(\d+)\s*(?:\s#.*)?$')) { return [long]$Matches[1] }
   }
   return $null
 }
@@ -1083,21 +1105,30 @@ function Get-SharedNotesFor {
 }
 
 function Get-SharedBrief {
-  # Text for an agent's context: its notes up to the per-agent cap, the rest listed by path. $null if none.
-  param([string]$Team, [string]$Agent)
+  # Text for an agent's context: its notes up to the per-agent line cap (and MaxChars characters when given, since
+  # Claude Code hides a longer hook output), the rest listed by path. $null if none.
+  param([string]$Team, [string]$Agent, [int]$MaxChars = 0)
   $mine = @(Get-SharedNotesFor @(Get-SharedNotes $Team) $Agent)
   if ($mine.Count -eq 0) { return $null }
   $sb = New-Object System.Text.StringBuilder
   [void]$sb.Append("agent-crew: shared notes for '$Agent' (.claude/team/shared/, the team's single copy). Follow them; do not copy them into your memory, role file or replies (point to the file instead). If one is wrong or outdated, say so in your reply.")
   $used = 0; $left = @()
+  # Room kept for the list of the notes that do not fit, and the end line.
+  $room = if ($MaxChars -gt 0) { $MaxChars - [Math]::Min(1500, 200 + 150 * $mine.Count) } else { [int]::MaxValue }
   foreach ($n in $mine) {
-    if ($used + $n.Lines -gt $script:SharedMaxLinesPerAgent) { $left += $n; continue }
+    $piece = "`n----- $($n.Rel): $($n.Description) -----`n$($n.Body)"
+    if ($used + $n.Lines -gt $script:SharedMaxLinesPerAgent -or $sb.Length + $piece.Length -gt $room) { $left += $n; continue }
     $used += $n.Lines
-    [void]$sb.Append("`n----- $($n.Rel): $($n.Description) -----`n$($n.Body)")
+    [void]$sb.Append($piece)
   }
   if ($left.Count -gt 0) {
     $list = ($left | ForEach-Object { "$($_.Rel) ($($_.Description))" }) -join '; '
-    [void]$sb.Append("`n----- not included (over the $($script:SharedMaxLinesPerAgent)-line cap; read them yourself if your task needs them): $list")
+    $more = "`n----- not included (over the $($script:SharedMaxLinesPerAgent)-line or the size cap; read them yourself if your task needs them): $list"
+    $end = "`n----- end of shared notes -----"
+    if ($MaxChars -gt 0 -and $sb.Length + $more.Length + $end.Length -gt $MaxChars) {
+      $more = $more.Substring(0, [Math]::Max(0, $MaxChars - $sb.Length - $end.Length - 45)) + '... (see .claude/team/shared/ for the rest)'
+    }
+    [void]$sb.Append($more)
   }
   [void]$sb.Append("`n----- end of shared notes -----")
   return $sb.ToString()
@@ -1394,19 +1425,42 @@ function Save-ChatInfo {
   param([string]$Path, $Info)
   $dir = Split-Path -Parent $Path
   if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-  [System.IO.File]::WriteAllText($Path, ($Info | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+  # Written next to it and swapped in, so a hook of the same chat running in parallel never reads half a file.
+  $tmp = "$Path.$PID.$([guid]::NewGuid().ToString('N').Substring(0, 8)).tmp"
+  [System.IO.File]::WriteAllText($tmp, ($Info | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+  for ($try = 1; $try -le 5; $try++) {
+    try {
+      if (Test-Path -LiteralPath $Path -PathType Leaf) { [System.IO.File]::Replace($tmp, $Path, [NullString]::Value) } else { [System.IO.File]::Move($tmp, $Path) }
+      return
+    } catch {
+      if ($try -eq 5) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue; throw }
+      Start-Sleep -Milliseconds (20 * $try)
+    }
+  }
+}
+
+function ConvertTo-IsoText {
+  # PowerShell 7 turns ISO dates in JSON into [datetime]; this gives the original UTC text back. Other values pass.
+  param($Value)
+  if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture) }
+  return $Value
 }
 
 function Read-ChatInfo {
   param([string]$Path)
   $j = Read-JsonFile $Path
+  # The file exists but could not be read: another hook is writing it. Try again before calling it missing.
+  for ($try = 1; $try -le 4 -and $null -eq $j -and (Test-Path -LiteralPath $Path -PathType Leaf); $try++) {
+    Start-Sleep -Milliseconds (20 * $try)
+    $j = Read-JsonFile $Path
+  }
   if ($null -eq $j) { return $null }
   # Every field is kept (the work clock adds its own), the known ones always exist.
   $h = [ordered]@{}
   foreach ($k in 'chat_id', 'session_id', 'pid', 'pid_start', 'started', 'last_seen', 'ended', 'end_reason') {
-    $h[$k] = if ($j.PSObject.Properties[$k]) { $j.$k } else { $null }
+    $h[$k] = if ($j.PSObject.Properties[$k]) { ConvertTo-IsoText $j.$k } else { $null }
   }
-  foreach ($p in $j.PSObject.Properties) { if (-not $h.Contains($p.Name)) { $h[$p.Name] = $p.Value } }
+  foreach ($p in $j.PSObject.Properties) { if (-not $h.Contains($p.Name)) { $h[$p.Name] = ConvertTo-IsoText $p.Value } }
   return $h
 }
 
@@ -1538,7 +1592,12 @@ function Move-OldChats {
     if (-not (Test-Path -LiteralPath $arch)) { New-Item -ItemType Directory -Force -Path $arch | Out-Null }
     foreach ($ext in 'json', 'md') {
       $src = Join-Path $dir "$($c.Id).$ext"
-      if (Test-Path -LiteralPath $src -PathType Leaf) { Move-Item -LiteralPath $src -Destination (Join-Path $arch "$($c.Id).$ext") -Force }
+      if (Test-Path -LiteralPath $src -PathType Leaf) {
+        $dst = Join-Path $arch "$($c.Id).$ext"
+        Move-Item -LiteralPath $src -Destination $dst -Force
+        # A move keeps the old write time: without this the cleanup below would delete a long-closed chat at once.
+        (Get-Item -LiteralPath $dst).LastWriteTimeUtc = $now
+      }
     }
   }
   if (Test-Path -LiteralPath $arch -PathType Container) {
@@ -1682,17 +1741,34 @@ function Set-UpdatedStamp {
   # Sets the `updated:` line of a state file (state.md, chats/<id>.md) to the real time in UTC, so a stale or guessed
   # date cannot mislead a later reader or the compaction. Only an existing line (the templates have one) is changed;
   # a file without it is left alone. True when changed.
+  # The file stays open against other writers from the read to the write, so an edit another chat saves meanwhile
+  # is never overwritten with older text. A busy file, or one that is not valid UTF-8, is left as it is.
   param([string]$Path)
   if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-  $text = [System.IO.File]::ReadAllText($Path)
-  $stamp = 'updated: ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) + 'Z'
-  $ms = ([regex]'(?m)^updated:[^\r\n]*').Matches($text)
-  if ($ms.Count -eq 0) { return $false }
-  $last = $ms[$ms.Count - 1]
-  if ($last.Value.Trim() -eq $stamp) { return $false }
-  $new = $text.Substring(0, $last.Index) + $stamp + $text.Substring($last.Index + $last.Length)
-  [System.IO.File]::WriteAllText($Path, $new, (New-Object System.Text.UTF8Encoding($false)))
-  return $true
+  $fs = $null
+  for ($try = 1; $try -le 4 -and $null -eq $fs; $try++) {
+    try { $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read) }
+    catch { if ($try -eq 4) { return $false }; Start-Sleep -Milliseconds (25 * $try) }
+  }
+  try {
+    $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    $bytes = New-Object byte[] $fs.Length
+    $got = 0
+    while ($got -lt $bytes.Length) { $n = $fs.Read($bytes, $got, $bytes.Length - $got); if ($n -le 0) { break }; $got += $n }
+    if ($got -ne $bytes.Length) { return $false }
+    try { $text = $utf8.GetString($bytes) } catch { return $false }
+    $stamp = 'updated: ' + (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) + 'Z'
+    $ms = ([regex]'(?m)^updated:[^\r\n]*').Matches($text)
+    if ($ms.Count -eq 0) { return $false }
+    $last = $ms[$ms.Count - 1]
+    if ($last.Value.Trim() -eq $stamp) { return $false }
+    $new = $text.Substring(0, $last.Index) + $stamp + $text.Substring($last.Index + $last.Length)
+    $nb = $utf8.GetBytes($new)
+    $fs.Position = 0
+    $fs.Write($nb, 0, $nb.Length)
+    $fs.SetLength($nb.Length)
+    return $true
+  } finally { $fs.Dispose() }
 }
 
 function Get-LeadFile {
@@ -1746,7 +1822,9 @@ function Get-LeadChangeNotice {
   $info['crew_version'] = $new
   Save-ChatInfo $path $info
   $ver = if ($old -and $new -and $old -ne $new) { " (agent-crew $old -> $new)" } elseif ($new) { " (agent-crew $new)" } else { '' }
-  return "agent-crew: your instructions changed while this chat was open$ver. Read the whole of $lf now and follow that version from here on; it replaces the one this chat started with. No restart is needed."
+  $log = Join-Path (Split-Path -Parent $PSScriptRoot) 'CHANGELOG.md'
+  $what = if ($old -ne $new -and (Test-Path -LiteralPath $log -PathType Leaf)) { " What changed (only if the user asks): $log." } else { '' }
+  return "agent-crew: your instructions changed while this chat was open$ver. Read the whole of $lf now and follow that version from here on; it replaces the one this chat started with. No restart is needed.$what"
 }
 
 function Get-BigTaskOutputs {
@@ -1881,6 +1959,12 @@ function Invoke-LeadAgentSync {
   $j = Read-JsonFile (Join-Path $Team 'session.json')
   if ($j -and $j.PSObject.Properties['lead_as_main_agent'] -and $j.lead_as_main_agent -eq $false) { return @() }
   if (-not (Get-LeadFile $Project)) { return @() }
+  # A main agent chosen in the project's shared settings or in the user's own settings is a choice too: the local file
+  # would override it.
+  foreach ($f in @((Join-Path $Project '.claude/settings.json')) + @(Get-UserClaudeHomes | ForEach-Object { Join-Path $_ 'settings.json' })) {
+    $s = Read-JsonFile $f
+    if ($s -and $s.PSObject.Properties['agent'] -and $s.agent) { return @() }
+  }
   $res = Set-ProjectAgentSetting $Project 'lead'
   if ($res -eq 'created' -or $res -eq 'changed') {
     return @('agent-crew: set "agent": "lead" in .claude/settings.local.json: from the next session start Claude Code loads the lead instructions as the system prompt (whole, and kept through compactions). Opt out with "lead_as_main_agent": false in .claude/team/session.json and remove the key.')
@@ -1959,10 +2043,8 @@ function Update-ChatActivity {
   $id = Get-ChatId $SessionId
   if (-not $id) { return $r }
   $path = Get-ChatInfoPath $Team $id
-  $j = Read-JsonFile $path
-  if ($null -eq $j) { [void](Register-Chat $Team $SessionId); $j = Read-JsonFile $path; if ($null -eq $j) { return $r } }
-  $info = [ordered]@{}
-  foreach ($p in $j.PSObject.Properties) { $info[$p.Name] = $p.Value }
+  $info = Read-ChatInfo $path
+  if ($null -eq $info) { [void](Register-Chat $Team $SessionId); $info = Read-ChatInfo $path; if ($null -eq $info) { return $r } }
   $now = (Get-Date).ToUniversalTime()
   $active = 0.0; if ($info.Contains('active_seconds') -and $null -ne $info.active_seconds) { try { $active = [double]$info.active_seconds } catch { } }
   $nagged = -1.0; if ($info.Contains('nagged_at') -and $null -ne $info.nagged_at) { try { $nagged = [double]$info.nagged_at } catch { } }

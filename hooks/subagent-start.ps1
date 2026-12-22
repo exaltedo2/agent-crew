@@ -4,7 +4,7 @@
   - its own working-state file, .claude/team/agent-state/<type>-<agent_id>.md (like the lead's state.md), when
     it can write files (not scout, Explore, Plan, ...) and has an agent_id;
   - the shared notes meant for it: .claude/team/shared/*.md whose front matter `for:` names it or `all`
-    (up to the per-agent line cap; the rest listed by path).
+    (up to the per-agent line cap and the hook output limit; the rest listed by path).
   No-op without .claude/team or agent_type, and for the lead (its notes come from the session-start hook).
 #>
 $ErrorActionPreference = 'Stop'
@@ -31,7 +31,8 @@ try {
     }
   } catch { }
   try {
-    $shared = Get-SharedBrief (Join-Path $root '.claude/team') (Get-AgentName $type)
+    $budget = $script:HookOutputCap - (($parts -join '').Length) - 10
+    $shared = Get-SharedBrief (Join-Path $root '.claude/team') (Get-AgentName $type) $budget
     if ($shared) { $parts += $shared }
   } catch { }
   if ($parts.Count -eq 0) { exit 0 }

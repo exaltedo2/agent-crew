@@ -3,8 +3,12 @@
   Test runner for agent-crew. Plain PowerShell, no Pester. Exit code 0 = all passed.
   Runs: ledger.ps1 on the fixtures, check-team.ps1 on the fixtures, every hook with sample
   stdin JSON, and the installer against a temporary Claude folder.
-  Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run.ps1
+  Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\run.ps1 [-Part 1..5]
+  -Part runs one of five independent parts (they can run at the same time); without it everything runs:
+  1 ledger, check-team; 2 path guard, caps, agent state, session start; 3 state upkeep, chats, routing;
+  4 shell-guard, session links, RAM guard; 5 the 1.2.3 review fixes, agent-context, installers.
 #>
+param([ValidateRange(0, 5)][int]$Part = 0)
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Fixtures = Join-Path $PSScriptRoot 'fixtures'
@@ -24,6 +28,7 @@ function Check([string]$Name, [bool]$Condition, [string]$Detail = '') {
   if ($Condition) { $script:Passed++; Write-Host "  ok   $Name" }
   else { $script:Failed++; Write-Host "  FAIL $Name $Detail" -ForegroundColor Red }
 }
+function Test-Part([int]$N) { return ($Part -eq 0 -or $Part -eq $N) }
 function Section([string]$Title) { Write-Host ""; Write-Host "== $Title" }
 
 function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$StdIn = $null, [string]$WorkingDirectory = $Root, [switch]$Utf8) {
@@ -53,6 +58,8 @@ function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$Std
 # Hermetic wrappers: never read the real ~/.claude (a local price file, a USER.md) during tests.
 function Invoke-Ledger([string[]]$Arguments) {
   if ($Arguments -notcontains '-LocalPrices') { $Arguments += @('-LocalPrices', (Join-Path $Work 'no-such-prices.local.json')) }
+  # A frozen price table keeps the expected costs stable when data/prices.json follows new list prices.
+  if ($Arguments -notcontains '-Prices') { $Arguments += @('-Prices', (Join-Path $Fixtures 'prices-frozen.json')) }
   return Invoke-Script (Join-Path $Root 'scripts\ledger.ps1') $Arguments
 }
 function Invoke-Check([string[]]$Arguments) {
@@ -68,14 +75,31 @@ $savedEnv = @{}; foreach ($n in $envNames) { $savedEnv[$n] = [Environment]::GetE
 # Chats: never look up the real Claude Code process from the tests (CI has none, a developer has one).
 $env:AGENT_CREW_CHAT_PROCESS = 'none'
 try {
+  # ------------------------------------------------------------------ set-up every part uses
+  $ok = Join-Path $Fixtures 'team-ok'
+  $exp = Get-Content -Raw (Join-Path $PSScriptRoot 'expected\ledger.json') | ConvertFrom-Json
+  $projects = Join-Path $Fixtures 'projects'
+  $hooks = Join-Path $Root 'hooks'
+  $proj = Join-Path $Work 'proj'
+  Copy-Item -Recurse -LiteralPath $ok -Destination $proj
+  New-Item -ItemType Directory -Path (Join-Path $proj 'src') | Out-Null
+  $pj = ConvertTo-Slash $proj
+  function Guard($agent, $file, $cwd = $proj, $extra = '') {
+    $agentJson = if ($agent) { '"agent_type":"' + $agent + '",' } else { '' }
+    $json = '{"cwd":"' + (ConvertTo-Slash $cwd) + '","hook_event_name":"PreToolUse","tool_name":"Write",' + $agentJson + '"tool_input":{"file_path":"' + ($file.Replace('\', '/')) + '"}}'
+    return Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() $json
+  }
+  function Start-Hook($source, $cwd = $pj) {
+    return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"SessionStart","source":"' + $source + '","agent_type":"lead"}')
+  }
+
+  if (Test-Part 1) {
   # ------------------------------------------------------------------ ledger
   Section 'ledger.ps1'
   $ledger = Join-Path $Root 'scripts\ledger.ps1'
-  $projects = Join-Path $Fixtures 'projects'
   $r = Invoke-Ledger @('-Project', 'C:\fixture\proj', '-ProjectsRoot', $projects, '-Alias', 'bug-hunter=reviewer', '-Format', 'json')
   Check 'ledger exits 0' ($r.Exit -eq 0) $r.Err
   $got = $r.Out | ConvertFrom-Json
-  $exp = Get-Content -Raw (Join-Path $PSScriptRoot 'expected\ledger.json') | ConvertFrom-Json
   Check 'request count (dedupe, synthetic and user lines ignored)' ($got.requests -eq $exp.requests) "got $($got.requests)"
   Check 'total cost' ([Math]::Abs($got.totalCostUsd - $exp.totalCostUsd) -lt 1e-6) "got $($got.totalCostUsd)"
   foreach ($prop in $exp.byAgent.PSObject.Properties) {
@@ -137,6 +161,19 @@ try {
   Check 'families: no model warning for known families' ((@($g.unknownModels).Count -eq 0) -and (@($g.warnings | Where-Object { $_ -match 'unknown model family' }).Count -eq 0))
   Check 'override beats family (opus 4.1 at 15, not 5)' (@($g.rows | Where-Object { $_.Model -eq 'claude-opus-4-1-20250805' })[0].Cost -eq 15)
   Check 'fable is priced with the fable family' (@($g.rows | Where-Object { $_.Model -eq 'claude-fable-1' })[0].Cost -eq 10)
+  # The shipped table: current list prices, and older versions at their own price.
+  $r = Invoke-Ledger @('-Project', 'C:\fixture\models', '-ProjectsRoot', $projects, '-Format', 'json', '-LocalPrices', $nolocal, '-Prices', (Join-Path $Root 'data\prices.json'))
+  $g = $r.Out | ConvertFrom-Json
+  $cost = { param($m) @($g.rows | Where-Object { $_.Model -eq $m })[0].Cost }
+  Check 'shipped prices: opus 5.6 at 4, fable at 8, opus 4.1 at 15, sonnet 3.5 at 3, no warning' (((& $cost 'claude-opus-5-6') -eq 4) -and ((& $cost 'claude-fable-1') -eq 8) -and ((& $cost 'claude-opus-4-1-20250805') -eq 15) -and ((& $cost 'claude-3-5-sonnet-20241022') -eq 3) -and (@($g.unknownModels).Count -eq 0)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  $r = Invoke-Ledger @('-Project', 'C:\fixture\cloudids', '-ProjectsRoot', $projects, '-Format', 'json', '-LocalPrices', $nolocal, '-Prices', (Join-Path $Root 'data\prices.json'))
+  $g = $r.Out | ConvertFrom-Json
+  $cost = { param($m) @($g.rows | Where-Object { $_.Model -eq $m })[0].Cost }
+  $near = { param($a, $b) [Math]::Abs([double]$a - [double]$b) -lt 1e-9 }
+  Check 'shipped prices: Bedrock and Vertex ids are normalized (haiku 4.5 at 1, opus 4 at 15)' ((& $near (& $cost 'us.anthropic.claude-haiku-4-5-20251001-v1:0') 1) -and (& $near (& $cost 'claude-opus-4@20250514') 15)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  Check 'shipped prices: exact ids keep older versions apart (opus 5 at 5, opus 5.6 at 4, sonnet 5 cache read 0.2, fable 5.1 cache read 0.25)' ((& $near (& $cost 'claude-opus-5') 5) -and (& $near (& $cost 'claude-opus-5-6') 4) -and (& $near (& $cost 'claude-sonnet-5') 0.2) -and (& $near (& $cost 'claude-fable-5-1') 0.25)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  Check 'shipped prices: Haiku 5.5 prompt-length tier per request (200K at 0.5, 50K at 0.1)' (& $near (& $cost 'claude-haiku-5-5') 0.105) "got $(& $cost 'claude-haiku-5-5')"
+  Check 'shipped prices: no unknown-model warning' (@($g.unknownModels).Count -eq 0)
   $sum = 0.0; foreach ($x in $g.byAgent) { $sum += $x.Share }
   Check 'shares of the agent table sum to about 100' ([Math]::Abs($sum - 100.0) -lt 0.1) "got $sum"
   $sum = 0.0; foreach ($x in $g.rows) { $sum += $x.Share }
@@ -157,7 +194,6 @@ try {
   # ------------------------------------------------------------------ check-team
   Section 'check-team.ps1'
   $check = Join-Path $Root 'scripts\check-team.ps1'
-  $ok = Join-Path $Fixtures 'team-ok'
   $r = Invoke-Check @('-Project', $ok, '-ClaudeHome', (Join-Path $ok 'claude-home'))
   Check 'valid team passes' ($r.Exit -eq 0) $r.Out
   $bad = Join-Path $Fixtures 'team-bad'
@@ -450,14 +486,10 @@ try {
   Check 'templates: upkeep-checks.md exists' (Test-Path (Join-Path $Root 'templates\upkeep-checks.md'))
   Check 'templates: USER.md has team_autonomy ask, PROJECT.md documents only the restriction, roster has Since' (((Get-Content -Raw (Join-Path $Root 'templates\USER.md')) -match '(?m)^team_autonomy: ask$') -and ((Get-Content -Raw (Join-Path $Root 'templates\PROJECT.md')) -match '(?m)^# team_autonomy: ask$') -and ((Get-Content -Raw (Join-Path $Root 'templates\roster.md')) -match '\| Status \| Uses \| Since \|'))
 
+  }
+  if (Test-Part 2) {
   # ------------------------------------------------------------------ hooks
   Section 'hooks'
-  $hooks = Join-Path $Root 'hooks'
-  $proj = Join-Path $Work 'proj'
-  Copy-Item -Recurse -LiteralPath $ok -Destination $proj
-  New-Item -ItemType Directory -Path (Join-Path $proj 'src') | Out-Null
-  $pj = ConvertTo-Slash $proj
-
   # The path guard is optional (off by default): the guard tests below run with it switched on.
   $env:AGENT_CREW_STRICT_MODE = $null
   $jsonOff = '{"cwd":"' + $pj + '","hook_event_name":"PreToolUse","tool_name":"Write","agent_type":"lead","tool_input":{"file_path":"' + $pj + '/src/a.txt"}}'
@@ -470,12 +502,6 @@ try {
   Check 'guard: strict_mode: true in PROJECT.md switches it on' ($r.Exit -eq 2) ([System.IO.File]::ReadAllText($pmd).Substring(0, 120))
   [System.IO.File]::WriteAllText($pmd, $pmdOrig)
   $env:AGENT_CREW_STRICT_MODE = '1'
-
-  function Guard($agent, $file, $cwd = $proj, $extra = '') {
-    $agentJson = if ($agent) { '"agent_type":"' + $agent + '",' } else { '' }
-    $json = '{"cwd":"' + (ConvertTo-Slash $cwd) + '","hook_event_name":"PreToolUse","tool_name":"Write",' + $agentJson + '"tool_input":{"file_path":"' + ($file.Replace('\', '/')) + '"}}'
-    return Invoke-Script (Join-Path $hooks 'guard-paths.ps1') @() $json
-  }
 
   $r = Guard 'lead' "$pj/src/a.txt"
   Check 'guard: lead blocked outside .claude/team (exit 2 + reason)' (($r.Exit -eq 2) -and ($r.Err -match 'lead'))
@@ -753,9 +779,6 @@ try {
   (Get-Item -LiteralPath $archOld).LastWriteTime = (Get-Date).AddDays(-8)
 
   # session-start
-  function Start-Hook($source, $cwd = $pj) {
-    return Invoke-Script (Join-Path $hooks 'session-start.ps1') @() ('{"cwd":"' + $cwd + '","hook_event_name":"SessionStart","source":"' + $source + '","agent_type":"lead"}')
-  }
   $r = Start-Hook 'compact'
   Check 'session-start compact: prints state.md as the base, the newer summary part wins, rewrite it now' (($r.Out -match 'state\.md is the base') -and ($r.Out -match 'newer and wins') -and ($r.Out -match 'edit state\.md so it is current') -and ($r.Out -match 'last written') -and ($r.Out -match 'Session state')) $r.Out
   # state.md is over its cap here (the caps test added 60 lines): startup must ask for the retro.
@@ -814,6 +837,9 @@ try {
   $r = Start-Hook 'compact' $shj
   Check 'shared notes: ... also after a compaction' (($r.Out -match 'LEAD-ONLY-NOTE') -and ($r.Out -match 'state\.md is the base')) $r.Out
 
+  }
+  if (Test-Part 3) {
+  $env:AGENT_CREW_STRICT_MODE = $null
   # state-upkeep (UserPromptSubmit): a reminder every N-th prompt of a session, with the flagged memories and state files.
   $su = Join-Path $Work 'upkeepproj'
   $suT = Join-Path $su '.claude/team'
@@ -1014,7 +1040,7 @@ try {
   # no restart after an update: the chat records which lead file it loaded and is told once when it changed
   $lcInfo = Join-Path $chT 'chats/aaaa1111.json'
   $lcj = Get-Content -Raw -LiteralPath $lcInfo | ConvertFrom-Json
-  Check 'lead change: session-start records lead_loaded and crew_version' (($lcj.lead_loaded -match '^\d{4}-') -and ($lcj.crew_version -eq ([System.IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())) (Get-Content -Raw -LiteralPath $lcInfo)
+  Check 'lead change: session-start records lead_loaded and crew_version' (((Get-Content -Raw -LiteralPath $lcInfo) -match '"lead_loaded":\s*"\d{4}-\d\d-\d\dT') -and ($lcj.crew_version -eq ([System.IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())) (Get-Content -Raw -LiteralPath $lcInfo)
   function Lc-Hook { return Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}') }
   $r = Lc-Hook
   Check 'lead change: no notice while the lead file is unchanged' ($r.Out -notmatch 'instructions changed') $r.Out
@@ -1298,6 +1324,8 @@ try {
     $env:HOME = $cwSaved.H; $env:USERPROFILE = $cwSaved.U; $env:CLAUDE_CONFIG_DIR = $cwSaved.C
   }
 
+  }
+  if (Test-Part 4) {
   # shell-guard: a Python with nothing to run is denied (it loops in a background shell and fills the disk)
   $sgHook = Join-Path $hooks 'shell-guard.ps1'
   $sgUser = Join-Path $Work 'sg-user'
@@ -1308,6 +1336,13 @@ try {
   Check 'shell-guard: an empty here-document into python is denied with the reason' (($r.Exit -eq 2) -and ($r.Err -match 'here-document is empty') -and ($r.Err -match 'shell_guard: off')) $r.Err
   Check 'shell-guard: a bare python, python -, python3 -u and py are denied' (((Sg 'python').Exit -eq 2) -and ((Sg 'cd x && python -').Exit -eq 2) -and ((Sg 'python3 -u').Exit -eq 2) -and ((Sg 'py').Exit -eq 2) -and ((Sg "ls`npython`nls").Exit -eq 2))
   Check 'shell-guard: python with a script, -c, -m, a pipe, a file or a here-document body is allowed' (((Sg "python - <<'E'`nprint(1)`nE").Exit -eq 0) -and ((Sg 'cat a.py | python -').Exit -eq 0) -and ((Sg 'python - < a.py').Exit -eq 0) -and ((Sg 'python x.py').Exit -eq 0) -and ((Sg 'python -c "print(1)"').Exit -eq 0) -and ((Sg 'python -m pip list').Exit -eq 0) -and ((Sg 'python --version').Exit -eq 0) -and ((Sg 'echo python is fine').Exit -eq 0) -and ((Sg 'pytest -q').Exit -eq 0))
+  $sgOk = @('python -V', "apt-get install -y \`n  python3", "cat > notes.txt <<'EOF'`npython`nEOF", "cat a.py |`npython3 -", "python run.py <<EOF`nEOF", "git commit -m 'about`npython`nhere'", "echo 'a << b'; ls")
+  $sgBad = @($sgOk | Where-Object { (Sg $_).Exit -ne 0 })
+  Check 'shell-guard: -V, a continued line, data that says python, a pipe over two lines and a script with empty input are allowed' ($sgBad.Count -eq 0) ($sgBad -join ' /// ')
+  $sgMiss = @("cat > n.txt <<'EOF'`nhello`nEOF`npython", "timeout 60 python - <<'E'`nE", "python -u - <<-E`n`tE", '"C:/Python/python.exe" -', "echo 'a'`npython`necho 'b'" | Where-Object { (Sg $_).Exit -ne 2 })
+  Check 'shell-guard: a bare python after a here-document, behind timeout, with <<-, by quoted path or between quoted words is denied' ($sgMiss.Count -eq 0) ($sgMiss -join ' /// ')
+  $r = Invoke-Script $sgHook @() (@{ tool_name = 'PowerShell'; tool_input = @{ command = "`$t = @'`npython`n'@`nls" } } | ConvertTo-Json -Compress)
+  Check 'shell-guard: a PowerShell here-string that says python is allowed' ($r.Exit -eq 0) $r.Err
   Check 'shell-guard: invalid or empty stdin fails open' (((Invoke-Script $sgHook @() 'not json').Exit -eq 0) -and ((Invoke-Script $sgHook @() '').Exit -eq 0))
   [System.IO.File]::WriteAllText((Join-Path $sgUser 'team/USER.md'), "---`nshell_guard: off`n---`n")
   Check 'shell-guard: shell_guard: off in USER.md allows it' ((Sg 'python').Exit -eq 0)
@@ -1523,6 +1558,119 @@ try {
   } finally {
     foreach ($n in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($n, $savedEnv[$n]) }
   }
+
+  }
+  if (Test-Part 5) {
+  # ------------------------------------------------------------------ fixes of the 1.2.3 review
+  Section '1.2.3 review fixes'
+  $rv = Join-Path $Work 'review'
+  $rvT = Join-Path $rv '.claude/team'
+  $rvj = ConvertTo-Slash $rv
+  $u8 = New-Object System.Text.UTF8Encoding($false)
+  $trText = 'g' + [char]0x00F6 + 'r' + [char]0x0131 + [char]0x015F + 'me'
+  New-Item -ItemType Directory -Force -Path (Join-Path $rvT 'chats'), (Join-Path $rvT 'shared'), (Join-Path $rvT 'agent-state'), (Join-Path $rv '.git') | Out-Null
+  & {
+    . (Join-Path $hooks 'crew-common.ps1')
+    # 1. archive
+    $old = (Get-Date).ToUniversalTime().AddDays(-21)
+    [System.IO.File]::WriteAllText("$rvT/chats/dddd4444.json", (@{ chat_id = 'dddd4444'; last_seen = $old.ToString('yyyy-MM-ddTHH:mm:ssZ'); ended = $old.ToString('yyyy-MM-ddTHH:mm:ssZ') } | ConvertTo-Json))
+    [System.IO.File]::WriteAllText("$rvT/chats/dddd4444.md", '# notes')
+    foreach ($e in 'json', 'md') { (Get-Item "$rvT/chats/dddd4444.$e").LastWriteTimeUtc = $old }
+    Move-OldChats $rvT
+    Check 'archive: a chat closed 21 days ago is archived with its notes, not deleted' ((Test-Path "$rvT/chats/_archive/dddd4444.md") -and (Test-Path "$rvT/chats/_archive/dddd4444.json") -and -not (Test-Path "$rvT/chats/dddd4444.md"))
+    (Get-Item "$rvT/chats/_archive/dddd4444.md").LastWriteTimeUtc = $old
+    Move-OldChats $rvT
+    Check 'archive: ... and deleted once it was archived for over 14 days' (-not (Test-Path "$rvT/chats/_archive/dddd4444.md"))
+
+    # 3. stamp
+    $board = "$rvT/state.md"
+    [System.IO.File]::WriteAllText($board, "# $trText`nupdated: long ago, a longer line than the new one`nend`n", $u8)
+    Check 'stamp: updated: is replaced, the rest and the UTF-8 text stay' ((Set-UpdatedStamp $board) -and ([System.IO.File]::ReadAllText($board) -match "^# $trText\nupdated: \d{4}-\d\d-\d\d \d\d:\d\dZ\nend\n$"))
+    [System.IO.File]::WriteAllText($board, "updated: x`n", $u8)
+    $hold = New-Object System.IO.FileStream($board, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+    try { $res = Set-UpdatedStamp $board } finally { $hold.Dispose() }
+    Check 'stamp: a board another writer has open is left alone' ((-not $res) -and ([System.IO.File]::ReadAllText($board) -eq "updated: x`n"))
+
+    # 4. front matter comments
+    $fmf = Join-Path $rv 'fm.md'
+    [System.IO.File]::WriteAllText($fmf, "---`nfor: [coder, `"a # b`"]   # who`nstrict_mode: true  # locks`ndescription: C# and don't stop #1`nquoted: `"x # y`" # c`nlist:`n  - one # c`nempty: # c`nautoCompactWindow: 150000 # c`n---`n")
+    $fm = Get-FrontMatter $fmf
+    Check 'front matter: comments are dropped, quoted # and C# stay' ((($fm['for'] -join '|') -eq 'coder|a # b') -and ($fm['strict_mode'] -eq 'true') -and ($fm['description'] -eq "C# and don't stop") -and ($fm['quoted'] -eq 'x # y') -and (($fm['list'] -join '|') -eq 'one') -and (@($fm['empty']).Count -eq 0) -and ((Get-FrontMatterNumber $fmf 'autoCompactWindow') -eq 150000)) ($fm | ConvertTo-Json -Compress)
+
+    # 10. the Claude folder in use
+    $env:CLAUDE_CONFIG_DIR = Join-Path $rv 'cfg'
+    $h = @(Get-UserClaudeHomes)
+    Check 'CLAUDE_CONFIG_DIR: only that folder is searched' (($h.Count -eq 1) -and ($h[0] -eq (Join-Path $rv 'cfg'))) ($h -join ';')
+
+    # 6. main agent
+    New-Item -ItemType Directory -Force -Path "$rv/cfg/agents" | Out-Null
+    [System.IO.File]::WriteAllText("$rv/cfg/agents/lead.md", 'x')
+    $local = "$rv/.claude/settings.local.json"
+    [System.IO.File]::WriteAllText("$rv/.claude/settings.json", '{ "agent": "my-own" }')
+    [void](Invoke-LeadAgentSync $rvT $rv)
+    $c1 = Test-Path $local
+    Remove-Item "$rv/.claude/settings.json"
+    [System.IO.File]::WriteAllText("$rv/cfg/settings.json", '{ "agent": "mine" }')
+    [void](Invoke-LeadAgentSync $rvT $rv)
+    $c2 = Test-Path $local
+    Remove-Item "$rv/cfg/settings.json"
+    [void](Invoke-LeadAgentSync $rvT $rv)
+    Check 'main agent: one set in the project or user settings is not overridden; else lead is added' ((-not $c1) -and (-not $c2) -and (Test-Path $local)) "$c1 $c2"
+    $env:CLAUDE_CONFIG_DIR = $null
+
+    # 12. .gitignore bytes
+    $gi = Join-Path $rv '.gitignore'
+    [System.IO.File]::WriteAllBytes($gi, [byte[]](0xF6, 0x2F, 0x0D, 0x0A, 0x78))
+    Add-SessionJsonToGitignore $rv 'some/line'
+    Add-SessionJsonToGitignore $rv 'some/line'
+    $gb = [System.IO.File]::ReadAllBytes($gi)
+    Check '.gitignore: an ANSI file keeps its bytes and gets the line once' (([BitConverter]::ToString($gb)).StartsWith('F6-2F-0D-0A-78-0D-0A-') -and ([System.Text.Encoding]::ASCII.GetString($gb, 7, $gb.Length - 7) -eq "some/line`r`n")) ([BitConverter]::ToString($gb))
+
+    # 11. PowerShell 7 dates, 14. chat info
+    $d = [datetime]::SpecifyKind([datetime]'2026-12-16T20:59:36', [System.DateTimeKind]::Utc)
+    Check 'dates: a parsed date becomes the ISO text again, text passes' (((ConvertTo-IsoText $d) -eq '2026-12-16T20:59:36Z') -and ((ConvertTo-IsoText 'x') -eq 'x') -and ($null -eq (ConvertTo-IsoText $null)))
+    $ci = "$rvT/chats/eeee5555.json"
+    Save-ChatInfo $ci ([ordered]@{ chat_id = 'eeee5555'; active_seconds = 77 })
+    Save-ChatInfo $ci ([ordered]@{ chat_id = 'eeee5555'; active_seconds = 78 })
+    Check 'chat info: written by swapping, no temp file left' (((Read-ChatInfo $ci)['active_seconds'] -eq 78) -and (@(Get-ChildItem "$rvT/chats" -Filter '*.tmp').Count -eq 0))
+    [System.IO.File]::WriteAllText($ci, '{ "chat_id": "eeee')
+    $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+    $ps1 = [powershell]::Create(); $ps1.Runspace = $rs
+    [void]$ps1.AddScript({ param($p) Start-Sleep -Milliseconds 30; [System.IO.File]::WriteAllText($p, '{ "chat_id": "eeee5555", "active_seconds": 79 }') }).AddArgument($ci)
+    $ar = $ps1.BeginInvoke()
+    $ri = Read-ChatInfo $ci
+    [void]$ps1.EndInvoke($ar); $ps1.Dispose(); $rs.Dispose()
+    Check 'chat info: a half-written file is read again' ($ri -and ($ri['active_seconds'] -eq 79))
+  }
+
+  # 13. shared notes under the hook output limit
+  foreach ($n in 'a', 'b') { [System.IO.File]::WriteAllText("$rvT/shared/$n.md", "---`nfor: [all]  # everyone`ndescription: note $n`n---`n" + ((1..60 | ForEach-Object { 'x' * 100 }) -join "`n")) }
+  $r = Invoke-Script (Join-Path $hooks 'subagent-start.ps1') @() ('{"cwd":"' + $rvj + '","agent_type":"coder","agent_id":"abc123"}')
+  $ctx = ($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext
+  Check 'subagent-start: notes over the size limit are listed by path, the message stays under 9000' (($ctx.Length -le 9000) -and ($ctx -match 'x{100}') -and ($ctx -match 'not included.*shared/b\.md')) "$($ctx.Length)"
+
+  # 9. non-ASCII text in hook output
+  [System.IO.File]::WriteAllText("$rvT/agent-state/coder-abc123.md", $trText, $u8)
+  $r = Invoke-Script (Join-Path $hooks 'pre-compact.ps1') @() ('{"cwd":"' + $rvj + '","agent_type":"coder","agent_id":"abc123"}') -Utf8
+  Check 'pre-compact: Turkish text comes out as UTF-8' ($r.Out.Contains($trText)) $r.Out
+  [System.IO.File]::WriteAllText("$rvT/session.json", '{ "state_upkeep_every": 0 }')
+  [System.IO.File]::WriteAllText("$rvT/upkeep-checks.md", "- $trText`n", $u8)
+  $now = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $bm = (Get-Item "$rvT/state.md").LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+  $due = '{ "chat_id": "ffff6666", "session_id": "ffff6666-0", "started": "2020-01-01T00:00:00Z", "last_seen": "2020-01-01T00:00:00Z", "active_seconds": 5000, "last_tick": "' + $now + '", "state_mtime": "' + $bm + '" }'
+  [System.IO.File]::WriteAllText("$rvT/chats/ffff6666.json", $due)
+  $r = Invoke-Script (Join-Path $hooks 'check-caps.ps1') @() ('{"cwd":"' + $rvj + '","session_id":"ffff6666-0","tool_name":"Edit","tool_input":{"file_path":"' + $rvj + '/src/a.txt"}}')
+  Check 'check-caps: Turkish text comes out escaped' ((($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext).Contains($trText) -and ($r.Out -cnotmatch '[^\x00-\x7F]')) $r.Out
+
+  # 15. and state_upkeep_every 0: the update notice comes first, last_seen is refreshed
+  New-Item -ItemType Directory -Force -Path "$rv/.claude/agents" | Out-Null
+  [System.IO.File]::WriteAllText("$rv/.claude/agents/lead.md", 'x')
+  [System.IO.File]::WriteAllText("$rvT/chats/ffff6666.json", $due)
+  $r = Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $rvj + '","session_id":"ffff6666-0"}')
+  $ctx = ($r.Out | ConvertFrom-Json).hookSpecificOutput.additionalContext
+  $ls = (Get-Content -Raw "$rvT/chats/ffff6666.json" | ConvertFrom-Json).last_seen
+  Check 'state-upkeep: the update notice comes before the reminder' ($ctx.StartsWith('agent-crew: your instructions changed') -and ($ctx -match 'minutes of work')) $ctx
+  Check 'state-upkeep: state_upkeep_every 0 still refreshes last_seen' ("$ls" -notmatch '2020') "$ls"
 
   # ------------------------------------------------------------------ agent-context
   $env:AGENT_CREW_STRICT_MODE = $null
@@ -1771,6 +1919,65 @@ try {
   $env:AGENT_CREW_STRICT_MODE = '1'
   Check 'a real .claude/team in the project is found again' ((Invoke-Script "$fhHooks\guard-paths.ps1" @() $json).Exit -eq 2)
   $env:AGENT_CREW_STRICT_MODE = $null
+
+  Section 'installers: 1.2.3 fixes'
+  $h8 = Join-Path $Work 'home8'
+  New-Item -ItemType Directory -Path "$h8\agents" -Force | Out-Null
+  [System.IO.File]::WriteAllText("$h8\agents\lead.md", 'my own lead')
+  [System.IO.File]::WriteAllText("$h8\settings.json", '{ "hooks": { "Stop": [ { "matcher": "x" } ], "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "echo mine" } ] } ] } }')
+  foreach ($n in '1first', 'before-update', 'zz', '20200101') { [System.IO.File]::WriteAllText("$h8\settings.json.bak-$n", '{}') }
+  $r = Invoke-Script $install @('-ClaudeHome', $h8)
+  $s8 = Get-Content -Raw "$h8\settings.json" | ConvertFrom-Json
+  Check 'install: a hook group without hooks is kept and the install completes' (($r.Exit -eq 0) -and ($s8.hooks.Stop[0].matcher -eq 'x') -and $s8.hooks.SessionStart) ($r.Out + $r.Err)
+  $b8 = @(Get-ChildItem $h8 -Filter 'settings.json.bak-*' | ForEach-Object { $_.Name })
+  Check 'install: the user''s own backups and the new one are kept' ($b8.Count -eq 5) ($b8 -join ' ')
+  Check 'install: the CHANGELOG is installed' (Test-Path "$h8\agent-crew\CHANGELOG.md")
+  Check 'install: no restart advice' ($r.Out -match 'No restart needed')
+  $h9 = Join-Path $Work 'home9'
+  New-Item -ItemType Directory -Path $h9 | Out-Null
+  [System.IO.File]::WriteAllText("$h9\settings.json", '{ "hooks": [1, 2] }')
+  $r = Invoke-Script $install @('-ClaudeHome', $h9)
+  Check 'install: hooks that are not an object stop it before anything is copied' (($r.Exit -eq 1) -and -not (Test-Path "$h9\agent-crew") -and -not (Test-Path "$h9\agents")) $r.Out
+
+  # install.sh over install.ps1 and back (needs Git Bash and a real Python 3; a fake pwsh, since only its presence counts)
+  $gitExe = Get-Command git.exe -ErrorAction SilentlyContinue
+  $bash = $null
+  if ($gitExe) { foreach ($up in '..\..\bin\bash.exe', '..\bin\bash.exe', '..\..\..\bin\bash.exe') { $t = Join-Path (Split-Path -Parent $gitExe.Source) $up; if (-not $bash -and (Test-Path $t)) { $bash = [System.IO.Path]::GetFullPath($t) } } }
+  $hasPy = $false
+  $shFile = Join-Path $Work 'run.sh'
+  function Bash([string]$Code) {
+    [System.IO.File]::WriteAllText($shFile, $Code.Replace("`r`n", "`n") + "`n")
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $o = & $bash $shFile 2>&1; $x = $LASTEXITCODE } finally { $ErrorActionPreference = $eap }
+    return [pscustomobject]@{ Exit = $x; Out = ($o -join "`n") }
+  }
+  $pyTest = 'do "$c" -c "import sys; sys.exit(sys.version_info[0] != 3)" >/dev/null 2>&1 && exit 0; done; exit 1'
+  if ($bash) { $hasPy = ((Bash "for c in python3 python py; $pyTest").Exit -eq 0) }
+  if ($bash -and $hasPy) {
+    $fake = Join-Path $Work 'fakebin'
+    New-Item -ItemType Directory -Path $fake | Out-Null
+    foreach ($n in 'pwsh', 'python3') { [System.IO.File]::WriteAllText("$fake\$n", "#!/bin/sh`nexit $(if ($n -eq 'pwsh') { 0 } else { 49 })`n") }
+    # The fake python3 fails like the Windows Store stub; `python` or `py` must be used instead.
+    if ((Bash "for c in python py; $pyTest").Exit -ne 0) { Remove-Item "$fake\python3" }
+    function Sh([string]$more) { return Bash ('PATH="$(cygpath -u ' + "'$fake'" + '):$PATH"; export PATH; sh "$(cygpath -u ' + "'$Root\install.sh'" + ')" --claude-home "$(cygpath -u ' + "'$h8'" + ')" ' + $more + ' 2>&1') }
+    function Ours8 { $j = Get-Content -Raw "$h8\settings.json" | ConvertFrom-Json; $l = @(); if ($j.PSObject.Properties['hooks']) { foreach ($p in $j.hooks.PSObject.Properties) { foreach ($g in @($p.Value)) { foreach ($k in @($g.hooks)) { if ($k.command -match 'agent-crew') { $l += [string]$k.command } } } } }; return , $l }
+    $n1 = (Ours8).Count
+    $r = Sh ''
+    $o2 = Ours8
+    Check 'install.sh after install.ps1 replaces its hooks instead of doubling them (broken python3 skipped)' (($r.Exit -eq 0) -and ($o2.Count -eq $n1) -and (@($o2 | Where-Object { $_ -notmatch '^pwsh ' }).Count -eq 0)) "$n1 -> $($o2.Count) $($r.Out)"
+    $rec8 = Get-Content -Raw "$h8\agent-crew\installed.json" | ConvertFrom-Json
+    Check 'install.sh records its hook commands and the .new files' ((@($rec8.hookCommands).Count -gt 5) -and (@($rec8.newFiles) -contains 'agents/lead.md') -and (Test-Path "$h8\agents\lead.md.new")) ($rec8.newFiles -join ' ')
+    $r = Invoke-Script $install @('-ClaudeHome', $h8)
+    $o3 = Ours8
+    Check 'install.ps1 after install.sh does the same' (($r.Exit -eq 0) -and ($o3.Count -eq $n1) -and (@($o3 | Where-Object { $_ -notmatch '^powershell ' }).Count -eq 0)) "$($o3.Count) $($r.Out)"
+    $r = Sh '--uninstall'
+    $s8 = Get-Content -Raw "$h8\settings.json" | ConvertFrom-Json
+    Check 'install.sh --uninstall removes the hooks of install.ps1 and the .new files, keeps the user''s' (($r.Exit -eq 0) -and ((Ours8).Count -eq 0) -and ($s8.hooks.Stop[0].matcher -eq 'x') -and ($s8.hooks.PreToolUse[0].hooks[0].command -eq 'echo mine') -and -not (Test-Path "$h8\agents\lead.md.new") -and (Test-Path "$h8\agents\lead.md") -and -not (Test-Path "$h8\agent-crew")) $r.Out
+  } else { Write-Host '  skip install.sh tests: no Git Bash or Python 3' }
+  $r = Invoke-Script $install @('-ClaudeHome', $h8)
+  $r = Invoke-Script $install @('-ClaudeHome', $h8, '-Uninstall')
+  Check 'uninstall: the .new file next to the user''s own lead.md is removed, lead.md stays' (($r.Exit -eq 0) -and -not (Test-Path "$h8\agents\lead.md.new") -and (Test-Path "$h8\agents\lead.md")) $r.Out
+  }
 }
 finally {
   # Junctions first, so recursive removal never follows them.
