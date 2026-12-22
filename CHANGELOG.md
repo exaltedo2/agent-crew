@@ -4,6 +4,11 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## Unreleased
+
+- README: who agent-crew is for and who does not need it, what it adds to plain Claude Code, what the installer changes
+  on your machine, and that the lead picks the model and effort of every job it hands out.
+
 ## 1.2.3 - 2026-12-22
 
 Fixes from a review of the whole repository, and current model prices.
