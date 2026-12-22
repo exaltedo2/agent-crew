@@ -234,7 +234,7 @@ What we saw in daily use (observations from several projects, not a benchmark):
 - **Fable was not used.** Fable is not available on Pro, so in our use it ran neither as the lead nor as a
   subagent. The routing table has two optional `fable` rows (hardest designs, bugs opus failed on); if your plan
   has it, add `fable` to "Available models" in `USER.md` to use it for good, or just ask the lead ("use fable
-  for this"): a direct request wins over the list. Untested, and its prices in `data/prices.json` are a guess.
+  for this"): a direct request wins over the list. Untested as the lead or a subagent.
   See [Models](docs/models-and-cost.md).
 - Windows with PowerShell 5.1; macOS / Linux only through the less tested `install.sh`.
 

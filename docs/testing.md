@@ -42,5 +42,5 @@ under test is the one in this checkout.
 - The RAM guard thresholds (1500 / 2500 MB): guesses.
 - That Claude Code really skips the Bash / PowerShell ram-guard entries for commands that do not match their
   `if` filter (documented at code.claude.com/docs/en/hooks, not observed in a live session).
-- The prices in `data/prices.json` (list-price guesses) and the recommended compact windows (from experience,
+- The prices in `data/prices.json` (list prices checked 2026-12-22; cache writes assumed) and the recommended compact windows (from experience,
   not measured).

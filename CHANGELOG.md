@@ -4,6 +4,16 @@ All notable changes to agent-crew. The version is in `VERSION`; a project's
 `.claude/team/PROJECT.md` records the version it was written for (`agent_crew_version`), and
 the session-start hook says when it differs from the installed one.
 
+## Unreleased
+
+- **Current prices.** `data/prices.json` had prices from memory, marked as a guess, from before the 5.5 and
+  5.6 models. It now holds the list prices checked on 2026-12-22: Opus 4 / 20, Sonnet 2 / 10, Haiku 5.5
+  0.10 / 0.50 and Fable 8 / 40 (USD per million tokens), with Opus 4.5 to 4.8, Sonnet 4 and 3, Haiku 4.5 and
+  Fable 5.1 as overrides at their own prices. `mythos` is priced with the `fable` family. Cost and share
+  figures from older ledgers change with this.
+- Tests price with a frozen copy of the old table (`tests/fixtures/prices-frozen.json`), so a price update no
+  longer breaks them, and one test checks the shipped table.
+
 ## 1.2.2 - 2026-12-16
 
 No more restarts, and a guard against a disk-filling loop (both from the same video production project).

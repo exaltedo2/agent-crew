@@ -53,6 +53,8 @@ function Invoke-Script([string]$Script, [string[]]$Arguments = @(), [string]$Std
 # Hermetic wrappers: never read the real ~/.claude (a local price file, a USER.md) during tests.
 function Invoke-Ledger([string[]]$Arguments) {
   if ($Arguments -notcontains '-LocalPrices') { $Arguments += @('-LocalPrices', (Join-Path $Work 'no-such-prices.local.json')) }
+  # A frozen price table keeps the expected costs stable when data/prices.json follows new list prices.
+  if ($Arguments -notcontains '-Prices') { $Arguments += @('-Prices', (Join-Path $Fixtures 'prices-frozen.json')) }
   return Invoke-Script (Join-Path $Root 'scripts\ledger.ps1') $Arguments
 }
 function Invoke-Check([string[]]$Arguments) {
@@ -137,6 +139,11 @@ try {
   Check 'families: no model warning for known families' ((@($g.unknownModels).Count -eq 0) -and (@($g.warnings | Where-Object { $_ -match 'unknown model family' }).Count -eq 0))
   Check 'override beats family (opus 4.1 at 15, not 5)' (@($g.rows | Where-Object { $_.Model -eq 'claude-opus-4-1-20250805' })[0].Cost -eq 15)
   Check 'fable is priced with the fable family' (@($g.rows | Where-Object { $_.Model -eq 'claude-fable-1' })[0].Cost -eq 10)
+  # The shipped table: current list prices, and older versions at their own price.
+  $r = Invoke-Ledger @('-Project', 'C:\fixture\models', '-ProjectsRoot', $projects, '-Format', 'json', '-LocalPrices', $nolocal, '-Prices', (Join-Path $Root 'data\prices.json'))
+  $g = $r.Out | ConvertFrom-Json
+  $cost = { param($m) @($g.rows | Where-Object { $_.Model -eq $m })[0].Cost }
+  Check 'shipped prices: opus 5.6 at 4, fable at 8, opus 4.1 at 15, sonnet 3.5 at 3, no warning' (((& $cost 'claude-opus-5-6') -eq 4) -and ((& $cost 'claude-fable-1') -eq 8) -and ((& $cost 'claude-opus-4-1-20250805') -eq 15) -and ((& $cost 'claude-3-5-sonnet-20241022') -eq 3) -and (@($g.unknownModels).Count -eq 0)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
   $sum = 0.0; foreach ($x in $g.byAgent) { $sum += $x.Share }
   Check 'shares of the agent table sum to about 100' ([Math]::Abs($sum - 100.0) -lt 0.1) "got $sum"
   $sum = 0.0; foreach ($x in $g.rows) { $sum += $x.Share }
