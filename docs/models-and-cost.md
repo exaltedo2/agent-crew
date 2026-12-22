@@ -77,7 +77,16 @@ price tiers are not modelled.
 
 **Prices are list prices, checked 2026-12-22.** `data/prices.json` holds the Claude API list price
 of each family's newest version, with older versions at another price as overrides (see
-[Models](#models)). Cache-write prices are assumed at 1.25x and 2x input. Prices change: check
-<https://platform.claude.com/docs/en/about-claude/pricing> before trusting a dollar figure. Claude Opus 5
-and Claude Fable 5 cannot be told apart from their newer versions by prefix and are priced as the family.
-Token counts are exact.
+[Models](#models)). Prices change: check <https://platform.claude.com/docs/en/about-claude/pricing> before trusting a
+dollar figure. Token counts are exact.
+
+- An override can list exact ids in `ids` (for example `claude-opus-5`, which a prefix would also match
+  `claude-opus-5-6`); an exact id wins over any prefix.
+- Bedrock ids (`us.anthropic.claude-haiku-4-5-20251001-v1:0`) and Vertex ids (`claude-opus-4@20250514`)
+  are normalized before matching.
+- An entry can carry a `long_prompt` (`over_tokens` plus the five prices): a request whose whole prompt,
+  cache reads and writes included, is over `over_tokens` pays those prices. Haiku 5.5 uses it (over 100K).
+- Overrides are checked before families. A `fable` (or other) family in your `prices.local.json` does
+  not reach ids that a shipped override covers (such as `claude-fable-5-1`); price those with an
+  `overrides` entry instead.
+- Fast mode and the `inference_geo` surcharge are not modelled.

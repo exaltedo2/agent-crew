@@ -11,6 +11,13 @@ the session-start hook says when it differs from the installed one.
   0.10 / 0.50 and Fable 8 / 40 (USD per million tokens), with Opus 4.5 to 4.8, Sonnet 4 and 3, Haiku 4.5 and
   Fable 5.1 as overrides at their own prices. `mythos` is priced with the `fable` family. Cost and share
   figures from older ledgers change with this.
+- **Exact ids, cloud ids and prompt-length tiers in the ledger.** An override can list exact model ids
+  (`ids`), so Claude Opus 5, Sonnet 5 and Fable 5 keep their own prices next to their newer versions.
+  Bedrock (`us.anthropic.…-v1:0`) and Vertex (`…@date`) ids are normalized before matching; before, they
+  missed their overrides (Vertex Opus 4 was priced at the family price). An entry's optional `long_prompt`
+  prices long requests on their own; Haiku 5.5 uses it above 100K prompt tokens.
+- If your `prices.local.json` sets a `fable` family, it no longer reaches Fable 5 and 5.1 ids, which now have
+  shipped overrides; use an `overrides` entry for those.
 - Tests price with a frozen copy of the old table (`tests/fixtures/prices-frozen.json`), so a price update no
   longer breaks them, and one test checks the shipped table.
 

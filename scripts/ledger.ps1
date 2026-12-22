@@ -85,13 +85,19 @@ function Read-Meta([string]$JsonlPath) {
 }
 
 function Get-PriceFor([string]$ModelId, $PriceTable) {
-  # Returns @{ Price; Known }. Order: longest matching override prefix, then the first family whose
-  # match word is a whole word of the model id, then the default (Known = false). No family names
-  # live in this script: they are all data.
-  $id = ([string]$ModelId).ToLowerInvariant()
+  # Returns @{ Price; Known }. Order: an override listing the exact id in "ids", then the longest
+  # matching override prefix, then the first family whose match word is a whole word of the model id,
+  # then the default (Known = false). No family names live in this script: they are all data.
+  # Cloud ids are normalized first: "us.anthropic.claude-haiku-4-5-20251001-v1:0" (Bedrock) and
+  # "claude-opus-4@20250514" (Vertex) are priced like "claude-haiku-4-5-20251001" and "claude-opus-4-20250514".
+  $id = ([string]$ModelId).ToLowerInvariant().Trim()
+  $id = $id -replace '^([a-z]{2,6}\.)?anthropic\.', '' -replace '-v\d+(:\d+)?$', '' -replace '\[[^\]]*\]$', '' -replace '@', '-'
+  foreach ($entry in @($PriceTable.overrides)) {
+    foreach ($x in @($entry.ids)) { if ($x -is [string] -and $id -eq $x.ToLowerInvariant()) { return @{ Price = $entry; Known = $true } } }
+  }
   $best = $null; $bestLen = -1
   foreach ($entry in @($PriceTable.overrides)) {
-    foreach ($prefix in @($entry.prefixes)) {
+    foreach ($prefix in @($entry.prefixes | Where-Object { $_ -is [string] -and $_.Trim() })) {
       $pl = ([string]$prefix).ToLowerInvariant()
       if ($id.StartsWith($pl) -and $pl.Length -gt $bestLen) { $best = $entry; $bestLen = $pl.Length }
     }
@@ -119,8 +125,16 @@ function Test-PriceEntry($Entry, [string]$Kind) {
     if ($m.Count -eq 0) { return "$Kind has no non-empty 'match' list" }
   }
   if ($Kind -like 'override*') {
-    $m = @($Entry.prefixes | Where-Object { $_ -is [string] -and $_.Trim() })
-    if ($m.Count -eq 0) { return "$Kind has no non-empty 'prefixes' list" }
+    $m = @(@($Entry.prefixes) + @($Entry.ids) | Where-Object { $_ -is [string] -and $_.Trim() })
+    if ($m.Count -eq 0) { return "$Kind has no non-empty 'prefixes' or 'ids' list" }
+  }
+  if ($null -ne $Entry.long_prompt) {
+    $lp = $Entry.long_prompt
+    if ($lp -isnot [pscustomobject]) { return "$Kind has a 'long_prompt' that is not an object" }
+    foreach ($f in 'over_tokens', 'input', 'output', 'cache_write_5m', 'cache_write_1h', 'cache_read') {
+      $v = $lp.$f
+      if ($null -eq $v -or ($v -isnot [double] -and $v -isnot [int] -and $v -isnot [long] -and $v -isnot [decimal])) { return "$Kind has no numeric 'long_prompt.$f'" }
+    }
   }
   return $null
 }
@@ -333,6 +347,9 @@ foreach ($r in $requests.Values) {
     if ($alt.Known) { $hit = $alt }
   }
   $p = $hit.Price
+  # Prompt-length tiers (Haiku 5.5): a request whose whole prompt, cache reads and writes included, is
+  # over the threshold pays the long_prompt prices. Each request is priced on its own.
+  if ($p.long_prompt -and ($r.In + $r.C5 + $r.C1 + $r.CR) -gt [double]$p.long_prompt.over_tokens) { $p = $p.long_prompt }
   if (-not $hit.Known) { [void]$unknownModels.Add($(if ($r.PriceModel) { [string]$r.PriceModel } else { '(none)' })) }
   $row.Cost += ($r.In * $p.input + $r.Out * $p.output + $r.C5 * $p.cache_write_5m + $r.C1 * $p.cache_write_1h + $r.CR * $p.cache_read) / 1e6
 }

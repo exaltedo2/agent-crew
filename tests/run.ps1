@@ -144,6 +144,14 @@ try {
   $g = $r.Out | ConvertFrom-Json
   $cost = { param($m) @($g.rows | Where-Object { $_.Model -eq $m })[0].Cost }
   Check 'shipped prices: opus 5.6 at 4, fable at 8, opus 4.1 at 15, sonnet 3.5 at 3, no warning' (((& $cost 'claude-opus-5-6') -eq 4) -and ((& $cost 'claude-fable-1') -eq 8) -and ((& $cost 'claude-opus-4-1-20250805') -eq 15) -and ((& $cost 'claude-3-5-sonnet-20241022') -eq 3) -and (@($g.unknownModels).Count -eq 0)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  $r = Invoke-Ledger @('-Project', 'C:\fixture\cloudids', '-ProjectsRoot', $projects, '-Format', 'json', '-LocalPrices', $nolocal, '-Prices', (Join-Path $Root 'data\prices.json'))
+  $g = $r.Out | ConvertFrom-Json
+  $cost = { param($m) @($g.rows | Where-Object { $_.Model -eq $m })[0].Cost }
+  $near = { param($a, $b) [Math]::Abs([double]$a - [double]$b) -lt 1e-9 }
+  Check 'shipped prices: Bedrock and Vertex ids are normalized (haiku 4.5 at 1, opus 4 at 15)' ((& $near (& $cost 'us.anthropic.claude-haiku-4-5-20251001-v1:0') 1) -and (& $near (& $cost 'claude-opus-4@20250514') 15)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  Check 'shipped prices: exact ids keep older versions apart (opus 5 at 5, opus 5.6 at 4, sonnet 5 cache read 0.2, fable 5.1 cache read 0.25)' ((& $near (& $cost 'claude-opus-5') 5) -and (& $near (& $cost 'claude-opus-5-6') 4) -and (& $near (& $cost 'claude-sonnet-5') 0.2) -and (& $near (& $cost 'claude-fable-5-1') 0.25)) (($g.rows | ForEach-Object { "$($_.Model)=$($_.Cost)" }) -join ' ')
+  Check 'shipped prices: Haiku 5.5 prompt-length tier per request (200K at 0.5, 50K at 0.1)' (& $near (& $cost 'claude-haiku-5-5') 0.105) "got $(& $cost 'claude-haiku-5-5')"
+  Check 'shipped prices: no unknown-model warning' (@($g.unknownModels).Count -eq 0)
   $sum = 0.0; foreach ($x in $g.byAgent) { $sum += $x.Share }
   Check 'shares of the agent table sum to about 100' ([Math]::Abs($sum - 100.0) -lt 0.1) "got $sum"
   $sum = 0.0; foreach ($x in $g.rows) { $sum += $x.Share }
