@@ -16,6 +16,9 @@ short interactive setup. Made by an AI under human direction. MIT licensed.
 agent-crew **adds features, it forbids nothing**. The lead can still do anything you ask, edit any file, commit and
 merge. What you get on top:
 
+- **No more "which model, which effort?"** You say what you want; the lead picks the model and the effort for each
+  job it hands out: a file search on haiku / low, ordinary coding on sonnet / medium, a hard design on opus / high. If an
+  agent fails or is unsure, the lead tries again one step up. You can still name a model whenever you like.
 - **Less forgetting.** The lead keeps its state in small files that hooks keep current and bring back after every
   compaction, so it stays on track in long chats instead of drifting back to old work.
 - **Better work.** Each kind of job goes to an agent that knows it: its own instructions, its own memory of past
@@ -29,6 +32,36 @@ orchestrates and a hook keeps it to the team files. Three protections stay on in
 off: the RAM guard (no new heavy work while memory is low), the session-link guard (no Claude session links in
 commits) and the shell guard (no Python started with nothing to run, which loops in the background and fills the
 disk).
+
+## Is it for you?
+
+**It helps when**
+- the project takes more than a day or two, or you keep coming back to the same chat;
+- chats get long enough to be compacted, and Claude then forgets decisions or half-finished work;
+- you want cheaper models to do the routine work without choosing one each time;
+- several chats work on the same project.
+
+**You do not need it when**
+- the job is a one-off: a script, a small fix, a question. Plain Claude Code does that just as well;
+- your chats are short and never get compacted;
+- you do not want hooks on your machine, or a small wait for them (about 0.3 s per hook on Windows);
+- you already have a set-up of agents, notes and hooks that works for you.
+
+## Doesn't Claude Code already do this?
+
+It has the building blocks: subagents, model and effort settings, compaction, memory files and hooks. agent-crew is
+built only from those. What it adds is a set-up that uses them together and keeps itself up to date:
+
+| | Claude Code by itself | With agent-crew |
+|---|---|---|
+| Model and effort | You choose them for the chat; a subagent uses the chat's model unless told otherwise. | The lead chooses for every job from a table, and a hook refuses a subagent call that names no model. |
+| After a compaction | Claude goes on from a summary. | The goal, open tasks, decisions and running agents come back from files as well. |
+| Notes | Written when you or Claude think of it. | Hooks remind the lead until the notes are current; size limits keep them short. |
+| Several chats | They can message each other. | They also share a board: who does what, and which work was left behind. |
+| Cost | Usage for the session or the plan. | The share of each agent and model, read from the transcripts. |
+
+You could build this yourself with a good `CLAUDE.md`, a few agents and hooks. This is that work already done, with
+[tests](docs/testing.md).
 
 ## Why
 
@@ -90,11 +123,10 @@ project does not need on Claude's suggestion (keeping them does no harm; an unus
 its one-line description). During the project, adding roles, on your own idea or by asking Claude what would help
 (`crew-hire`, for example a `tester` or a project-specific role), is what gets the most out of agent-crew.
 
-## When to use it
+## Getting the most out of it
 
-agent-crew pays off most on **big or long-running projects**: anything that will take more than a day or two.
-Small, simple jobs cost about the same as a plain Claude Code session: the lead does them itself and starts no
-subagent when delegating would cost more than it saves.
+Small jobs inside a crew project cost about the same as in a plain Claude Code session: the lead does them itself and
+starts no subagent when delegating would cost more than it saves.
 
 **Build the skeleton first.** On a big project, start by having the crew set up the project's skeleton and its
 pipeline: folder structure, build, test and lint commands, CI, the main modules as stubs, and the conventions
@@ -160,6 +192,24 @@ and merges the hook entries into `<config>/settings.json` (backup first; re-runn
 other settings are kept). Every installed file and its hash is recorded in `<config>/agent-crew/installed.json`.
 
 Flags: `-ClaudeHome <path>`, `-NoSettings` (no hooks, so no guards), `-Update`, `-Uninstall`.
+
+### What it changes on your machine
+
+- **In your Claude config folder:** the files in the table above, and hook entries in `settings.json`. The old
+  `settings.json` is backed up first. If it cannot be read, the installer stops without changing anything.
+- **In a project, only after you set agent-crew up there:** the `.claude/team/` folder, `"agent": "lead"` and the
+  compaction setting in `.claude/settings.local.json`, the compaction setting of the project's own agent files, and a few
+  `.gitignore` lines.
+- **What the hooks see:** what Claude Code passes to them, such as the command or file about to be used, plus the
+  team files. `ledger.ps1` reads your local transcripts to count tokens.
+- **What leaves your machine:** the hooks, the scripts and the installers make no network requests, and there is no
+  telemetry. Text the hooks add to the chat goes to Claude like the rest of the chat.
+  The retro may suggest sending a general lesson to this repository as a pull request; it shows you the text and does
+  nothing without your OK.
+- **What can block a command:** the RAM, session-link and shell guards, and the check that a subagent call names a
+  model. If a hook itself fails, it lets the work go on.
+
+The hooks are plain PowerShell files: read them in [`hooks/`](hooks) before you install.
 
 ### Update
 
