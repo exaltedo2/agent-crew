@@ -1040,7 +1040,7 @@ try {
   # no restart after an update: the chat records which lead file it loaded and is told once when it changed
   $lcInfo = Join-Path $chT 'chats/aaaa1111.json'
   $lcj = Get-Content -Raw -LiteralPath $lcInfo | ConvertFrom-Json
-  Check 'lead change: session-start records lead_loaded and crew_version' (($lcj.lead_loaded -match '^\d{4}-') -and ($lcj.crew_version -eq ([System.IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())) (Get-Content -Raw -LiteralPath $lcInfo)
+  Check 'lead change: session-start records lead_loaded and crew_version' (((Get-Content -Raw -LiteralPath $lcInfo) -match '"lead_loaded":\s*"\d{4}-\d\d-\d\dT') -and ($lcj.crew_version -eq ([System.IO.File]::ReadAllText((Join-Path $Root 'VERSION'))).Trim())) (Get-Content -Raw -LiteralPath $lcInfo)
   function Lc-Hook { return Invoke-Script (Join-Path $hooks 'state-upkeep.ps1') @() ('{"cwd":"' + $chj + '","hook_event_name":"UserPromptSubmit","session_id":"aaaa1111-0000-0000","prompt":"hi"}') }
   $r = Lc-Hook
   Check 'lead change: no notice while the lead file is unchanged' ($r.Out -notmatch 'instructions changed') $r.Out
